@@ -172,10 +172,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="mt-1 flex items-center justify-between text-xs">
             <span className="text-slate-500">{state.sensors.length} IoT meters</span>
             <button
-              onClick={() => onNavigate('map')}
+              onClick={() => onNavigate('map3d')}
               className="font-medium text-sky-700 hover:underline"
             >
-              Open map
+              Open 3D map
             </button>
           </div>
         </SurfaceCard>

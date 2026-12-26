@@ -17,7 +17,7 @@ export type SeasonProfile = 'winter' | 'summer' | 'monsoon';
 export type NavSection =
   | 'dashboard'
   | 'flow'
-  | 'map'
+  | 'map3d'
   | 'forecast'
   | 'allocation'
   | 'anomalies'

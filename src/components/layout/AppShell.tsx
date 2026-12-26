@@ -9,8 +9,8 @@ import {
   Database,
   Droplets,
   FileSpreadsheet,
+  Globe,
   LayoutDashboard,
-  Map as MapIcon,
   Menu,
   Pause,
   Play,
@@ -59,7 +59,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const navItems: NavItem[] = [
     { id: 'dashboard', label: 'Overview Dashboard', icon: LayoutDashboard, group: 'Operations' },
     { id: 'flow', label: 'Live Flow Monitoring', icon: Activity, group: 'Operations' },
-    { id: 'map', label: 'City Distribution Map', icon: MapIcon, group: 'Operations' },
+    { id: 'map3d', label: '3D Indian Water Map', icon: Globe, group: 'Operations' },
     { id: 'forecast', label: 'AI Demand Forecast', icon: BrainCircuit, group: 'Intelligence' },
     { id: 'allocation', label: 'Smart Allocation', icon: Sliders, group: 'Intelligence' },
     {

@@ -8,7 +8,8 @@ Intelligent municipal water supply monitoring, demand forecasting, anomaly detec
 
 - **Overview Dashboard**: Synchronized KPIs (supplied water, consumer demand, reservoir availability, distribution efficiency, monitored zones, abnormal-flow alerts) with 24h supply-demand, 10-day consumption, reservoir capacity, and zone performance charts.
 - **Live Flow Monitoring**: Real-time 3-second simulated sensor stream built over a hardware-agnostic `SensorTelemetryAdapter` interface (`MQTT / LoRaWAN / Modbus SCADA` ready).
-- **Interactive Distribution Map**: Leaflet topology of Butibori Nagar Parishad showing reservoirs, treatment plants, pipelines, flow sensors, and color-coded supply zones (`Healthy`, `Normal`, `Low Supply`, `Critical`).
+- **3D Indian Water Atlas & Butibori 3D Grid**: Interactive Three.js WebGL 3D relief map of India with 33 realistic Indian state/UT boundaries & names, 20 major Indian city water-stress beacons, full 360° orbital rotation (`Spin 360°`), Butibori 6-zone extruded 3D municipal grid, and optional Google Maps Platform Photorealistic 3D (`<gmp-map-3d>`) via Google Maps Demo Key.
+- **Standalone HTML + Tailwind Edition**: Zero-build companion version inside `html-tailwind/` (`index.html`, `styles.css`, `data.js`, `indiaStatesGeo.js`, `app.js`).
 - **AI Demand Forecasting**: Transparent Weighted Moving Average + Day-of-Week, Seasonal, Thermal, and Population model with 3/7/14-day horizons clearly separating measured history from predicted demand.
 - **Smart Water Allocation**: Priority-weighted deficit allocation optimizer with protected residential/institutional lifeline floors and manual operator overrides.
 - **Leakage & Anomaly Detection**: Explainable rule-based diagnostics for flow spikes, flow reductions, line pressure drops, and supplied-vs-accounted non-revenue water (NRW) gaps.

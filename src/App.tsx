@@ -4,7 +4,7 @@ import { AquaCityProvider } from './context/AquaCityContext';
 import { AppShell } from './components/layout/AppShell';
 import { DashboardPage } from './pages/DashboardPage';
 import { LiveFlowPage } from './pages/LiveFlowPage';
-import { DistributionMapPage } from './pages/DistributionMapPage';
+import { IndiaMap3DPage } from './pages/IndiaMap3DPage';
 import { ForecastPage } from './pages/ForecastPage';
 import { AllocationPage } from './pages/AllocationPage';
 import { AnomaliesPage } from './pages/AnomaliesPage';
@@ -24,8 +24,8 @@ const AquaCityWorkspace: React.FC = () => {
         return <DashboardPage onNavigate={setActiveSection} />;
       case 'flow':
         return <LiveFlowPage />;
-      case 'map':
-        return <DistributionMapPage onNavigate={setActiveSection} />;
+      case 'map3d':
+        return <IndiaMap3DPage onNavigate={setActiveSection} />;
       case 'forecast':
         return <ForecastPage />;
       case 'allocation':

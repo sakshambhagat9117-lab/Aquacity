@@ -1,0 +1,93 @@
+/* AquaCity AI — Pure HTML + Tailwind CSS Companion Styles */
+:root {
+  --navy-950: #061326;
+  --navy-900: #0b1d39;
+  --aqua-600: #0284c7;
+  --aqua-500: #06b6d4;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: #f2f7fc;
+  color: #0b1d39;
+}
+
+h1, h2, h3, .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+}
+
+.font-mono-data {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(15, 45, 86, 0.1);
+  box-shadow: 0 1px 2px rgba(7, 22, 44, 0.04), 0 8px 24px -12px rgba(11, 29, 57, 0.08);
+}
+
+.glass-navy {
+  background: linear-gradient(165deg, rgba(11, 29, 57, 0.97) 0%, rgba(6, 19, 38, 0.99) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-right: 1px solid rgba(56, 189, 248, 0.16);
+}
+
+@keyframes water-wave {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-water-wave {
+  animation: water-wave 7s linear infinite;
+}
+
+.water-column {
+  transition: height 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.fade-in-panel {
+  animation: fadeSlideIn 0.22s ease-out;
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+  .glass-panel {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}
