@@ -156,6 +156,8 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const spin360RemainingRef = useRef<number>(0);
+  const savedCamPosRef = useRef<THREE.Vector3>(new THREE.Vector3(15, 25, 27));
+  const savedTargetRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
 
   const [engine, setEngine] = useState<'three_3d' | 'google_3d'>(() =>
     localStorage.getItem('aquacity_3d_engine') === 'google_3d' ? 'google_3d' : 'three_3d'
@@ -211,7 +213,7 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     scene.fog = new THREE.FogExp2(themeMode === 'dark' ? 0x071224 : 0xe9f2fb, 0.0085);
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 400);
-    camera.position.set(15, 25, 27);
+    camera.position.copy(savedCamPosRef.current);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -222,6 +224,7 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.copy(savedTargetRef.current);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.autoRotate = autoRotate;
@@ -649,6 +652,8 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     animate();
 
     return () => {
+      savedCamPosRef.current.copy(camera.position);
+      savedTargetRef.current.copy(controls.target);
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -667,12 +672,8 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     showStateNames,
     selectedStateName,
     selectedZoneId,
-    state.zones,
-    state.reservoirs,
-    state.pipelines,
-    state.sensors,
     state.simulationActive,
-    state.thresholds.lowReservoirPct,
+    scope === 'butibori' ? state.tickCount : 0,
   ]);
 
   // ---------------- GOOGLE MAPS PLATFORM 3D (<gmp-map-3d>) ----------------

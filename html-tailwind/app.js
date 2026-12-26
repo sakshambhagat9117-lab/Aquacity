@@ -17,6 +17,7 @@
   let map3dAutoRotate = true;
   let map3dControlsRef = null;
   let map3dSpinRemaining = 0;
+  let map3dSavedCam = { pos: [15, 25, 27], target: [0, 0, 0] };
   let map3dSelectedStateName = 'Maharashtra';
   let map3dSelectedZoneId = 'Z-B';
   let map3dSelectedHotspot = E.INDIA_WATER_HOTSPOTS[0];
@@ -637,7 +638,7 @@
     scene.fog = new THREE.FogExp2(map3dTheme === 'dark' ? 0x071224 : 0xe9f2fb, 0.0085);
 
     const camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 400);
-    camera.position.set(15, 25, 27);
+    camera.position.set(...map3dSavedCam.pos);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(w, h);
@@ -646,6 +647,7 @@
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(...map3dSavedCam.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.autoRotate = map3dAutoRotate;
@@ -874,6 +876,10 @@
     };
 
     cleanupThree3D = () => {
+      map3dSavedCam = {
+        pos: [camera.position.x, camera.position.y, camera.position.z],
+        target: [controls.target.x, controls.target.y, controls.target.z],
+      };
       cancelAnimationFrame(raf);
       renderer.domElement.removeEventListener('pointerdown', onDown);
       renderer.domElement.removeEventListener('pointerup', onUp);

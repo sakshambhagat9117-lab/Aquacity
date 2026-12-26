@@ -73,7 +73,15 @@ function loadInitialState(): AquaCityState {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialAquaCityState();
     const parsed = JSON.parse(raw) as AquaCityState;
-    if (!parsed || !Array.isArray(parsed.zones) || !Array.isArray(parsed.sensors)) {
+    if (
+      !parsed ||
+      !Array.isArray(parsed.zones) ||
+      !Array.isArray(parsed.sensors) ||
+      !Array.isArray(parsed.reservoirs) ||
+      !Array.isArray(parsed.pipelines) ||
+      !parsed.thresholds ||
+      !parsed.forecastSettings
+    ) {
       return createInitialAquaCityState();
     }
     return parsed;
