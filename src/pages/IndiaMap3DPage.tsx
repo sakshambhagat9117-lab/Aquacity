@@ -6,14 +6,20 @@ import {
   AlertTriangle,
   ArrowRight,
   Box,
+  CloudRain,
   Compass,
   Droplets,
   ExternalLink,
   Globe,
   KeyRound,
   Layers,
+  MapPin,
   Radio,
   RotateCcw,
+  Search,
+  Sun,
+  Trees,
+  Wind,
 } from 'lucide-react';
 import { useAquaCity } from '../context/AquaCityContext';
 import { INDIA_WATER_HOTSPOTS, type IndiaWaterHotspot } from '../data/indiaGeo3d';
@@ -149,7 +155,37 @@ function createStateLabelSprite(text: string, darkTheme: boolean): THREE.Sprite 
 }
 
 export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) => {
-  const { state } = useAquaCity();
+  const {
+    state,
+    liveWeather,
+    weatherLoading,
+    weatherError,
+    nearbyVillages,
+    nearbyReservoirs,
+    villagesLoading,
+    t,
+    searchAndSetWeatherLocation,
+    selectWeatherCoords,
+  } = useAquaCity();
+
+  const [showVillagesLayer, setShowVillagesLayer] = useState<boolean>(true);
+
+  const [mapLocationQuery, setMapLocationQuery] = useState<string>(
+    liveWeather?.locationName ?? 'Butibori'
+  );
+
+  useEffect(() => {
+    if (liveWeather?.locationName) {
+      setMapLocationQuery(liveWeather.locationName);
+    }
+  }, [liveWeather?.locationName]);
+
+  const handleMapLocationSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mapLocationQuery.trim()) return;
+    await searchAndSetWeatherLocation(mapLocationQuery.trim());
+    setScope('india');
+  };
 
   const threeContainerRef = useRef<HTMLDivElement | null>(null);
   const googleContainerRef = useRef<HTMLDivElement | null>(null);
@@ -172,7 +208,7 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
   const [autoRotate, setAutoRotate] = useState<boolean>(true);
   const [selectedStateName, setSelectedStateName] = useState<string>('Maharashtra');
 
-  const [selectedZoneId, setSelectedZoneId] = useState<string>('Z-B');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('SEC-GUMGAON');
   const [selectedHotspot, setSelectedHotspot] = useState<IndiaWaterHotspot>(
     INDIA_WATER_HOTSPOTS[0]
   );
@@ -414,6 +450,119 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
           clickableMeshes.push(labelSprite);
         }
       });
+
+      // 3. User-Entered Live Weather Location Beacon & Label
+      if (liveWeather) {
+        const clampedLng = Math.min(97.5, Math.max(67.5, liveWeather.lng));
+        const clampedLat = Math.min(37.5, Math.max(6.5, liveWeather.lat));
+        const [wx, wz] = indiaToXZ(clampedLng, clampedLat);
+        const regimeColor =
+          liveWeather.backgroundRegime === 'high'
+            ? 0x06b6d4
+            : liveWeather.backgroundRegime === 'low'
+            ? 0xf59e0b
+            : 0x10b981;
+
+        const pinStem = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.24, 5.2, 16),
+          new THREE.MeshStandardMaterial({
+            color: regimeColor,
+            emissive: regimeColor,
+            emissiveIntensity: 0.7,
+            roughness: 0.2,
+          })
+        );
+        pinStem.position.set(wx, 1.55 + 2.6, wz);
+        scene.add(pinStem);
+
+        const diamondHead = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.68, 0),
+          new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            emissive: regimeColor,
+            emissiveIntensity: 0.85,
+            roughness: 0.15,
+          })
+        );
+        diamondHead.position.set(wx, 1.55 + 5.6, wz);
+        scene.add(diamondHead);
+
+        const wxRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.75, 1.15, 36),
+          new THREE.MeshBasicMaterial({
+            color: regimeColor,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.9,
+          })
+        );
+        wxRing.rotation.x = -Math.PI / 2;
+        wxRing.position.set(wx, 1.78, wz);
+        scene.add(wxRing);
+        pulseRings.push(wxRing);
+
+        const wxLabel = createLabelSprite(
+          `${liveWeather.locationName} • ${liveWeather.temperatureC}°C • ${liveWeather.riverDischargeM3s} m³/s`,
+          { primary: true, darkTheme: themeMode === 'dark' }
+        );
+        wxLabel.position.set(wx, 8.35, wz);
+        scene.add(wxLabel);
+      }
+
+      // 4. Surrounding Villages (live Overpass or curated baseline) & Nearby Real Dams/Reservoirs
+      if (showVillagesLayer) {
+        const villagesToDraw =
+          nearbyVillages.length > 0
+            ? nearbyVillages
+            : selectedHotspot.villages.map((v) => ({
+                ...v,
+                type: 'village',
+                distanceKm: 0,
+                source: 'curated_baseline' as const,
+              }));
+
+        villagesToDraw.slice(0, 14).forEach((v) => {
+          const [vx, vz] = indiaToXZ(
+            Math.min(97.5, Math.max(67.5, v.lng)),
+            Math.min(37.5, Math.max(6.5, v.lat))
+          );
+          const vPin = new THREE.Mesh(
+            new THREE.ConeGeometry(0.18, 0.9, 10),
+            new THREE.MeshStandardMaterial({
+              color: 0x10b981,
+              emissive: 0x059669,
+              emissiveIntensity: 0.45,
+            })
+          );
+          vPin.position.set(vx, 2.0, vz);
+          vPin.userData = { kind: 'village', village: v };
+          scene.add(vPin);
+          clickableMeshes.push(vPin);
+
+          if (showCityLabels) {
+            const vLbl = createStateLabelSprite(v.name, themeMode === 'dark');
+            vLbl.position.set(vx, 2.85, vz);
+            scene.add(vLbl);
+          }
+        });
+
+        nearbyReservoirs.slice(0, 8).forEach((r) => {
+          const [rx, rz] = indiaToXZ(
+            Math.min(97.5, Math.max(67.5, r.lng)),
+            Math.min(37.5, Math.max(6.5, r.lat))
+          );
+          const damBox = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 0.85, 0.28),
+            new THREE.MeshStandardMaterial({
+              color: 0x38bdf8,
+              emissive: 0x0284c7,
+              emissiveIntensity: 0.65,
+            })
+          );
+          damBox.position.set(rx, 2.0, rz);
+          scene.add(damBox);
+        });
+      }
     } else {
       // ---------------- BUTIBORI 3D MUNICIPAL GRID ----------------
       // Base terrain pad
@@ -599,15 +748,39 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
           setSelectedZoneId(data.zoneId);
         } else if (data.kind === 'hotspot' && data.hotspot) {
           setSelectedHotspot(data.hotspot);
+          void selectWeatherCoords({
+            locationName: data.hotspot.name.split('(')[0].trim(),
+            adminRegion: data.hotspot.state,
+            country: 'India',
+            lat: data.hotspot.lat,
+            lng: data.hotspot.lng,
+          });
           if (data.hotspot.isPrimaryDemo) {
             setScope('butibori');
           }
+        } else if (data.kind === 'village' && data.village) {
+          void selectWeatherCoords({
+            locationName: data.village.name,
+            adminRegion: liveWeather?.adminRegion || selectedStateName,
+            country: 'India',
+            lat: data.village.lat,
+            lng: data.village.lng,
+          });
         } else if (data.kind === 'state' && data.stateName) {
           setSelectedStateName(data.stateName);
           const matchingCity = INDIA_WATER_HOTSPOTS.find((h) =>
             h.state.toLowerCase().includes(data.stateName.toLowerCase())
           );
-          if (matchingCity) setSelectedHotspot(matchingCity);
+          if (matchingCity) {
+            setSelectedHotspot(matchingCity);
+            void selectWeatherCoords({
+              locationName: matchingCity.name.split('(')[0].trim(),
+              adminRegion: matchingCity.state,
+              country: 'India',
+              lat: matchingCity.lat,
+              lng: matchingCity.lng,
+            });
+          }
         }
       }
     };
@@ -670,9 +843,19 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     showSensors,
     showCityLabels,
     showStateNames,
+    showVillagesLayer,
     selectedStateName,
     selectedZoneId,
+    selectedHotspot.id,
+    nearbyVillages,
+    nearbyReservoirs,
     state.simulationActive,
+    liveWeather?.locationName,
+    liveWeather?.lat,
+    liveWeather?.lng,
+    liveWeather?.temperatureC,
+    liveWeather?.conditionLabel,
+    liveWeather?.backgroundRegime,
     scope === 'butibori' ? state.tickCount : 0,
   ]);
 
@@ -720,9 +903,15 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
 
         const mapEl = document.createElement('gmp-map-3d');
         if (scope === 'india') {
-          mapEl.setAttribute('center', '22.5,79.0,150000');
-          mapEl.setAttribute('range', '2600000');
-          mapEl.setAttribute('tilt', '32');
+          if (liveWeather) {
+            mapEl.setAttribute('center', `${liveWeather.lat},${liveWeather.lng},80000`);
+            mapEl.setAttribute('range', '1100000');
+            mapEl.setAttribute('tilt', '42');
+          } else {
+            mapEl.setAttribute('center', '22.5,79.0,150000');
+            mapEl.setAttribute('range', '2600000');
+            mapEl.setAttribute('tilt', '32');
+          }
         } else {
           mapEl.setAttribute('center', '20.922,78.997,290');
           mapEl.setAttribute('range', '3800');
@@ -761,14 +950,38 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
           mapEl.appendChild(poly);
         });
 
-        // Add major Indian city markers when in India Atlas scope
+        // Add major Indian city markers & user's live weather marker when in India Atlas scope
         if (scope === 'india') {
+          if (liveWeather) {
+            const liveMk = document.createElement('gmp-marker');
+            liveMk.setAttribute('position', `${liveWeather.lat},${liveWeather.lng}`);
+            liveMk.setAttribute('altitude-mode', 'RELATIVE_TO_GROUND');
+            liveMk.setAttribute(
+              'title',
+              `${liveWeather.locationName} (Live Weather): ${liveWeather.temperatureC}°C • ${liveWeather.conditionLabel}`
+            );
+            mapEl.appendChild(liveMk);
+          }
           INDIA_WATER_HOTSPOTS.forEach((spot) => {
             const mk = document.createElement('gmp-marker');
             mk.setAttribute('position', `${spot.lat},${spot.lng}`);
             mk.setAttribute('altitude-mode', 'RELATIVE_TO_GROUND');
             mk.setAttribute('title', `${spot.name} (${spot.state}) — Stress ${spot.stressIndex}/100`);
             mapEl.appendChild(mk);
+          });
+          nearbyVillages.slice(0, 12).forEach((v) => {
+            const vmk = document.createElement('gmp-marker');
+            vmk.setAttribute('position', `${v.lat},${v.lng}`);
+            vmk.setAttribute('altitude-mode', 'RELATIVE_TO_GROUND');
+            vmk.setAttribute('title', `Village: ${v.name} (${v.distanceKm} km)`);
+            mapEl.appendChild(vmk);
+          });
+          nearbyReservoirs.slice(0, 8).forEach((r) => {
+            const rmk = document.createElement('gmp-marker');
+            rmk.setAttribute('position', `${r.lat},${r.lng}`);
+            rmk.setAttribute('altitude-mode', 'RELATIVE_TO_GROUND');
+            rmk.setAttribute('title', `${r.kind.toUpperCase()}: ${r.name} (${r.distanceKm} km)`);
+            mapEl.appendChild(rmk);
           });
         }
 
@@ -793,7 +1006,21 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
     return () => {
       cancelled = true;
     };
-  }, [engine, googleKey, scope, selectedZoneId, state.zones, state.reservoirs]);
+  }, [
+    engine,
+    googleKey,
+    scope,
+    selectedZoneId,
+    state.zones,
+    state.reservoirs,
+    liveWeather?.lat,
+    liveWeather?.lng,
+    liveWeather?.locationName,
+    liveWeather?.temperatureC,
+    liveWeather?.conditionLabel,
+    nearbyVillages,
+    nearbyReservoirs,
+  ]);
 
   return (
     <div className="space-y-5">
@@ -922,6 +1149,68 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
             {googleNotice}
           </div>
         )}
+
+        {/* Live Location Weather Pin Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-3 text-xs">
+          <form onSubmit={handleMapLocationSearch} className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <MapPin className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-sky-600" />
+              <input
+                type="text"
+                value={mapLocationQuery}
+                onChange={(e) => setMapLocationQuery(e.target.value)}
+                placeholder="Enter city or town (e.g. Nagpur, Mumbai, Jaipur)..."
+                aria-label="Enter location to plot live weather on 3D map"
+                className="w-64 rounded-lg border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs font-medium text-[#0B1D39] outline-none focus:border-sky-400 sm:w-72"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={weatherLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1D39] px-3 py-1.5 font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+            >
+              <Search className="h-3.5 w-3.5" />
+              {weatherLoading ? 'Fetching...' : 'Pin Location & Sync Weather'}
+            </button>
+          </form>
+
+          {liveWeather && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 font-medium text-[#0B1D39]">
+                <MapPin className="h-3 w-3 text-sky-600" />
+                {liveWeather.locationName}
+                {liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''} •{' '}
+                <strong>{liveWeather.temperatureC}°C</strong> • {liveWeather.conditionLabel}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-semibold ${
+                  liveWeather.backgroundRegime === 'high'
+                    ? 'border-cyan-300 bg-cyan-50 text-cyan-900'
+                    : liveWeather.backgroundRegime === 'low'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {liveWeather.backgroundRegime === 'high' ? (
+                  <CloudRain className="h-3 w-3" />
+                ) : liveWeather.backgroundRegime === 'low' ? (
+                  <Sun className="h-3 w-3" />
+                ) : (
+                  <Trees className="h-3 w-3" />
+                )}
+                Backdrop:{' '}
+                {liveWeather.backgroundRegime === 'high'
+                  ? 'Flooded Rain'
+                  : liveWeather.backgroundRegime === 'low'
+                  ? 'Disaster / Heat'
+                  : 'Greenery'}
+              </span>
+            </div>
+          )}
+          {weatherError && (
+            <span className="text-xs font-medium text-rose-600">{weatherError}</span>
+          )}
+        </div>
       </SurfaceCard>
 
       {/* Main 3D Split Viewport */}
@@ -937,6 +1226,13 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
                       key={spot.id}
                       onClick={() => {
                         setSelectedHotspot(spot);
+                        void selectWeatherCoords({
+                          locationName: spot.name.split('(')[0].trim(),
+                          adminRegion: spot.state,
+                          country: 'India',
+                          lat: spot.lat,
+                          lng: spot.lng,
+                        });
                         if (spot.isPrimaryDemo) setScope('butibori');
                       }}
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
@@ -1088,16 +1384,28 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
                       {scope === 'india' ? 'City Names' : 'Zone Labels'}
                     </button>
                     {scope === 'india' && (
-                      <button
-                        onClick={() => setShowStateNames((v) => !v)}
-                        className={`flex-1 rounded-lg py-1 font-medium ${
-                          showStateNames
-                            ? 'border border-cyan-400/40 bg-sky-500/30 text-cyan-200'
-                            : 'bg-white/10 text-slate-400'
-                        }`}
-                      >
-                        State Names
-                      </button>
+                      <>
+                        <button
+                          onClick={() => setShowStateNames((v) => !v)}
+                          className={`flex-1 rounded-lg py-1 font-medium ${
+                            showStateNames
+                              ? 'border border-cyan-400/40 bg-sky-500/30 text-cyan-200'
+                              : 'bg-white/10 text-slate-400'
+                          }`}
+                        >
+                          State Names
+                        </button>
+                        <button
+                          onClick={() => setShowVillagesLayer((v) => !v)}
+                          className={`flex-1 rounded-lg py-1 font-medium ${
+                            showVillagesLayer
+                              ? 'border border-emerald-400/40 bg-emerald-500/30 text-emerald-200'
+                              : 'bg-white/10 text-slate-400'
+                          }`}
+                        >
+                          Villages
+                        </button>
+                      </>
                     )}
                   </div>
                   {scope === 'butibori' && (
@@ -1141,7 +1449,107 @@ export const IndiaMap3DPage: React.FC<IndiaMap3DPageProps> = ({ onNavigate }) =>
         </SurfaceCard>
 
         {/* Right Telemetry Inspector Panel */}
-        <SurfaceCard className="flex flex-col justify-between p-5 xl:col-span-4">
+        <SurfaceCard className="flex flex-col justify-between gap-4 p-5 xl:col-span-4">
+          {liveWeather && (
+            <div
+              className={`rounded-xl border p-3.5 text-xs ${
+                liveWeather.backgroundRegime === 'high'
+                  ? 'border-cyan-200 bg-cyan-50/75 text-cyan-950'
+                  : liveWeather.backgroundRegime === 'low'
+                  ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+                  : 'border-emerald-200 bg-emerald-50/75 text-emerald-950'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-[10px] font-bold tracking-wider uppercase opacity-75">
+                    Pinned Real-Time Location Weather
+                  </div>
+                  <div className="mt-0.5 font-display text-sm font-bold text-[#0B1D39]">
+                    {liveWeather.locationName}
+                    {liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''}
+                  </div>
+                  <div className="font-mono-data text-[10px] text-slate-600">
+                    {liveWeather.lat.toFixed(3)}°N, {liveWeather.lng.toFixed(3)}°E •{' '}
+                    {liveWeather.conditionLabel}
+                  </div>
+                </div>
+                <span className="rounded-full bg-white/90 px-2 py-0.5 font-mono-data text-xs font-bold text-[#0B1D39] shadow-2xs">
+                  {liveWeather.temperatureC}°C
+                </span>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-lg bg-white/80 px-2 py-1.5">
+                  <div className="text-[10px] text-slate-500">Rain / ET₀</div>
+                  <div className="font-mono-data font-bold text-[#0B1D39]">
+                    {liveWeather.rainMm} mm
+                  </div>
+                </div>
+                <div className="rounded-lg bg-white/80 px-2 py-1.5">
+                  <div className="text-[10px] text-slate-500">River Flow</div>
+                  <div className="font-mono-data font-bold text-[#0284C7]">
+                    {liveWeather.riverDischargeM3s} m³/s
+                  </div>
+                </div>
+                <div className="rounded-lg bg-white/80 px-2 py-1.5">
+                  <div className="flex items-center gap-1 text-[10px] text-slate-500">
+                    <Wind className="h-2.5 w-2.5" /> Soil / Wind
+                  </div>
+                  <div className="font-mono-data font-bold text-[#0B1D39]">
+                    {liveWeather.soilMoisturePct}%
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Surrounding Villages & Real OSM Dams */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-[#0B1D39]">{t('map.villagesTitle')}</span>
+              <span className="font-mono-data text-[10px] text-emerald-700">
+                {villagesLoading ? 'Scanning OSM...' : `${nearbyVillages.length} villages • ${nearbyReservoirs.length} dams`}
+              </span>
+            </div>
+            <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+              {(nearbyVillages.length > 0
+                ? nearbyVillages
+                : selectedHotspot.villages.map((v) => ({
+                    ...v,
+                    type: 'village',
+                    distanceKm: 0,
+                    source: 'curated_baseline' as const,
+                  }))
+              ).map((v) => (
+                <button
+                  key={`${v.name}-${v.lat}`}
+                  onClick={() =>
+                    void selectWeatherCoords({
+                      locationName: v.name,
+                      adminRegion: liveWeather?.adminRegion || selectedHotspot.state,
+                      country: 'India',
+                      lat: v.lat,
+                      lng: v.lng,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-950 hover:bg-emerald-50"
+                >
+                  <span>{v.name}</span>
+                  {v.distanceKm > 0 && (
+                    <span className="font-mono-data text-[9px] text-emerald-700">{v.distanceKm}km</span>
+                  )}
+                </button>
+              ))}
+            </div>
+            {nearbyReservoirs.length > 0 && (
+              <div className="mt-2 border-t border-slate-200/80 pt-2 text-[11px] text-slate-600">
+                <strong className="text-[#0B1D39]">Nearby Dams/Reservoirs:</strong>{' '}
+                {nearbyReservoirs.slice(0, 4).map((r) => `${r.name} (${r.distanceKm}km)`).join(', ')}
+              </div>
+            )}
+          </div>
+
           {scope === 'india' ? (
             <div className="space-y-4">
               <div className="border-b border-slate-200/80 pb-3">

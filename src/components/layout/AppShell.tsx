@@ -1,31 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Activity,
-  AlertTriangle,
-  BarChart3,
   Bell,
   BrainCircuit,
+  CloudRain,
   Database,
   Droplets,
   FileSpreadsheet,
   Globe,
   LayoutDashboard,
+  MapPin,
   Menu,
   Pause,
   Play,
-  RotateCcw,
+  RefreshCw,
+  Search,
   Settings,
   ShieldAlert,
   Sliders,
+  Sun,
+  Trees,
   Users,
+  Waves,
   X,
-  Zap,
 } from 'lucide-react';
 import { useAquaCity } from '../../context/AquaCityContext';
+import { INDIAN_LANGUAGES, type IndianLanguageCode } from '../../i18n/indiaLanguages';
 import { formatTimeShort } from '../../lib/formatters';
 import type { NavSection } from '../../types/water';
 import { cn, DemoBadge } from '../ui/MotionPrimitives';
+import { SimulationBackdrop } from './SimulationBackdrop';
 
 interface NavItem {
   id: NavSection;
@@ -49,37 +54,58 @@ export const AppShell: React.FC<AppShellProps> = ({
   const {
     state,
     kpis,
-    runWaterShortageSimulation,
-    resetSimulation,
+    liveWeather,
+    weatherLoading,
+    weatherError,
+    language,
+    setLanguage,
+    t,
+    searchAndSetWeatherLocation,
+    refreshLiveWeather,
     toggleLiveTelemetry,
   } = useAquaCity();
+
+  const [locationQuery, setLocationQuery] = useState(liveWeather?.locationName ?? 'Butibori');
+
+  useEffect(() => {
+    if (liveWeather?.locationName) {
+      setLocationQuery(liveWeather.locationName);
+    }
+  }, [liveWeather?.locationName]);
+
+  const handleWeatherSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!locationQuery.trim()) return;
+    await searchAndSetWeatherLocation(locationQuery.trim());
+  };
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navItems: NavItem[] = [
-    { id: 'dashboard', label: 'Overview Dashboard', icon: LayoutDashboard, group: 'Operations' },
-    { id: 'flow', label: 'Live Flow Monitoring', icon: Activity, group: 'Operations' },
-    { id: 'map3d', label: '3D Indian Water Map', icon: Globe, group: 'Operations' },
-    { id: 'forecast', label: 'AI Demand Forecast', icon: BrainCircuit, group: 'Intelligence' },
-    { id: 'allocation', label: 'Smart Allocation', icon: Sliders, group: 'Intelligence' },
+    { id: 'dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, group: 'Operations' },
+    { id: 'flow', label: t('nav.flow'), icon: Activity, group: 'Operations' },
+    { id: 'map3d', label: t('nav.map3d'), icon: Globe, group: 'Operations' },
+    { id: 'wris', label: t('nav.wris'), icon: Waves, group: 'Operations' },
+    { id: 'forecast', label: t('nav.forecast'), icon: BrainCircuit, group: 'Intelligence' },
+    { id: 'allocation', label: t('nav.allocation'), icon: Sliders, group: 'Intelligence' },
     {
       id: 'anomalies',
-      label: 'Leakage & Anomalies',
+      label: t('nav.anomalies'),
       icon: ShieldAlert,
       group: 'Intelligence',
       badge: kpis.abnormalFlowAlertsCount > 0 ? kpis.abnormalFlowAlertsCount : undefined,
     },
-    { id: 'reservoirs', label: 'Reservoir Storage', icon: Database, group: 'Infrastructure' },
-    { id: 'consumers', label: 'Consumer Registry', icon: Users, group: 'Infrastructure' },
+    { id: 'reservoirs', label: t('nav.reservoirs'), icon: Database, group: 'Infrastructure' },
+    { id: 'consumers', label: t('nav.consumers'), icon: Users, group: 'Infrastructure' },
     {
       id: 'alerts',
-      label: 'Alert Centre',
+      label: t('nav.alerts'),
       icon: Bell,
       group: 'Governance',
       badge: kpis.activeUnacknowledgedAlerts > 0 ? kpis.activeUnacknowledgedAlerts : undefined,
     },
-    { id: 'reports', label: 'Reports & Exports', icon: FileSpreadsheet, group: 'Governance' },
-    { id: 'admin', label: 'Administration', icon: Settings, group: 'Governance' },
+    { id: 'reports', label: t('nav.reports'), icon: FileSpreadsheet, group: 'Governance' },
+    { id: 'admin', label: t('nav.admin'), icon: Settings, group: 'Governance' },
   ];
 
   const groups: NavItem['group'][] = ['Operations', 'Intelligence', 'Infrastructure', 'Governance'];
@@ -205,9 +231,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   return (
-    <div className="flex min-h-screen bg-[#F2F7FC] text-[#0B1D39]">
+    <div className="relative flex min-h-screen text-[#0B1D39]">
+      <SimulationBackdrop level={state.simulationLevel} weather={liveWeather} />
+
       {/* Desktop Sidebar */}
-      <aside className="glass-navy hidden w-68 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
+      <aside className="glass-navy relative z-10 hidden w-68 shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
         <SidebarContent />
       </aside>
 
@@ -236,7 +264,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </AnimatePresence>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col">
         {/* Top Control Header */}
         <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/82 backdrop-blur-md">
           <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
@@ -253,22 +281,102 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <h1 className="font-display text-lg font-bold text-[#0B1D39] sm:text-xl">
                     {activeItem.label}
                   </h1>
-                  <DemoBadge label="DEMO MODE" />
-                  {state.simulationActive && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
-                      <AlertTriangle className="h-3 w-3" />
-                      Shortage Stress Active
+                  <DemoBadge label="LIVE HYDROLOGY + WRIS" />
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                      state.simulationLevel === 'high'
+                        ? 'border-cyan-300 bg-cyan-50 text-cyan-900'
+                        : state.simulationLevel === 'low'
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    )}
+                    title={
+                      liveWeather
+                        ? `Live Open-Meteo weather in ${liveWeather.locationName}: ${liveWeather.conditionLabel}, ${liveWeather.temperatureC}°C, Rain ${liveWeather.rainMm} mm`
+                        : 'Fetching live weather'
+                    }
+                  >
+                    {state.simulationLevel === 'high' ? (
+                      <CloudRain className="h-3 w-3" />
+                    ) : state.simulationLevel === 'low' ? (
+                      <Sun className="h-3 w-3" />
+                    ) : (
+                      <Trees className="h-3 w-3" />
+                    )}
+                    {liveWeather
+                      ? `${liveWeather.locationName} • ${liveWeather.temperatureC}°C • ${liveWeather.conditionLabel}`
+                      : weatherLoading
+                      ? 'Syncing live weather...'
+                      : 'Live Weather Sync'}
+                  </span>
+                  {weatherError && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                      {weatherError}
                     </span>
                   )}
                 </div>
                 <p className="hidden text-xs text-slate-500 sm:block">
-                  Butibori Nagar Parishad • Flow Monitoring, AI Demand Forecasting &amp; Advisory Allocation
+                  {t('hdr.subtitle')}
                 </p>
               </div>
             </div>
 
             {/* Action Toolbar */}
             <div className="flex flex-wrap items-center gap-2">
+              {/* All-India Languages Selector (22 Scheduled + Regional + English) */}
+              <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 shadow-2xs">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-[#0284C7]" />
+                <select
+                  value={language}
+                  onChange={(e) => setLanguage(e.target.value as IndianLanguageCode)}
+                  aria-label="Select Indian Language"
+                  title="Switch interface language across 30 Indian languages (all 22 Constitutional 8th Schedule languages + regional + English)"
+                  className="max-w-[140px] bg-transparent text-xs font-medium text-[#0B1D39] focus:outline-none"
+                >
+                  {INDIAN_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.nativeName} ({lang.englishName})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Live Location Weather & Village Search (Drives Backdrop & Map Pin) */}
+              <form
+                onSubmit={handleWeatherSearch}
+                className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 shadow-2xs focus-within:border-sky-400 focus-within:ring-2 focus-within:ring-sky-100"
+              >
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                <input
+                  type="text"
+                  value={locationQuery}
+                  onChange={(e) => setLocationQuery(e.target.value)}
+                  placeholder={t('hdr.searchPlaceholder')}
+                  aria-label="Enter city or village for live hydrology"
+                  className="w-36 bg-transparent text-xs font-medium text-[#0B1D39] placeholder:text-slate-400 focus:outline-none sm:w-44"
+                />
+                <button
+                  type="submit"
+                  disabled={weatherLoading}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#0B1D39] px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                  title="Fetch real-time weather, river discharge, and nearby villages"
+                >
+                  <Search className="h-3 w-3" />
+                  <span className="hidden sm:inline">{t('hdr.go')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void refreshLiveWeather()}
+                  disabled={weatherLoading}
+                  className="rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 hover:text-[#0B1D39] disabled:opacity-50"
+                  title="Refresh real-time weather"
+                  aria-label="Refresh real-time weather"
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', weatherLoading && 'animate-spin')} />
+                </button>
+              </form>
+
               <button
                 onClick={toggleLiveTelemetry}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition hover:border-sky-300 hover:text-sky-800"
@@ -277,33 +385,15 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {state.liveTelemetryRunning ? (
                   <>
                     <Pause className="h-3.5 w-3.5 text-sky-600" />
-                    <span className="hidden sm:inline">Pause Live Feed</span>
+                    <span className="hidden sm:inline">{t('hdr.pauseFeed')}</span>
                   </>
                 ) : (
                   <>
                     <Play className="h-3.5 w-3.5 text-emerald-600" />
-                    <span className="hidden sm:inline">Resume Live Feed</span>
+                    <span className="hidden sm:inline">{t('hdr.liveFeed')}</span>
                   </>
                 )}
               </button>
-
-              {!state.simulationActive ? (
-                <button
-                  onClick={runWaterShortageSimulation}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B1D39] to-[#0284C7] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:brightness-110 active:scale-[0.99]"
-                >
-                  <Zap className="h-3.5 w-3.5 text-cyan-300" />
-                  Run Water Shortage Simulation
-                </button>
-              ) : (
-                <button
-                  onClick={resetSimulation}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-700 active:scale-[0.99]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  Reset Simulation
-                </button>
-              )}
 
               <button
                 onClick={() => onNavigate('alerts')}
@@ -320,41 +410,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
         </header>
-
-        {/* Active Shortage Alert Strip */}
-        <AnimatePresence>
-          {state.simulationActive && (
-            <motion.div
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: 'auto', opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              className="overflow-hidden border-b border-rose-200 bg-rose-50/90"
-            >
-              <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-rose-900 sm:px-6 lg:px-8">
-                <div className="flex items-center gap-2 font-medium">
-                  <BarChart3 className="h-4 w-4 shrink-0 text-rose-600" />
-                  <span>
-                    <strong>Water Shortage Simulation Active:</strong> Reservoir reserves reduced, Zone B demand surged (+32%), Line 03 pressure drop detected, and Smart Allocation proposals updated.
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => onNavigate('allocation')}
-                    className="rounded-lg bg-rose-700 px-2.5 py-1 font-semibold text-white transition hover:bg-rose-800"
-                  >
-                    Inspect Proposed Allocation
-                  </button>
-                  <button
-                    onClick={resetSimulation}
-                    className="rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-medium text-rose-800 transition hover:bg-rose-100"
-                  >
-                    Reset Simulation
-                  </button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         {/* Page Body */}
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8">

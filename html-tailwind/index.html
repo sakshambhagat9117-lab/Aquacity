@@ -38,7 +38,14 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body class="bg-[#F2F7FC] text-[#0B1D39] antialiased selection:bg-cyan-500/20">
-    <div class="flex min-h-screen">
+    <!-- Dynamic Water Simulation Atmospheric Backdrop -->
+    <div id="simulationBackdrop" aria-hidden="true" class="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-all duration-700">
+      <div id="backdropSky" class="absolute inset-0 transition-all duration-700"></div>
+      <div id="backdropHorizon" class="absolute inset-0"></div>
+      <canvas id="backdropCanvas" class="absolute inset-0 h-full w-full"></canvas>
+    </div>
+
+    <div class="relative z-10 flex min-h-screen">
       <!-- Mobile Drawer Backdrop -->
       <div
         id="mobileBackdrop"
@@ -122,26 +129,72 @@
                     Overview Dashboard
                   </h1>
                   <span
-                    class="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-medium text-sky-800"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800"
                   >
-                    <span class="h-1.5 w-1.5 rounded-full bg-sky-500"></span>
-                    DEMO MODE
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                    LIVE HYDROLOGY + WRIS
                   </span>
                   <span
-                    id="shortageHeaderPill"
-                    class="hidden items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700"
+                    id="simEnvBadge"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800"
                   >
-                    <i data-lucide="alert-triangle" class="h-3 w-3"></i>
-                    Shortage Stress Active
+                    Syncing live weather...
                   </span>
+                  <span
+                    id="weatherErrorPill"
+                    class="hidden items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700"
+                  ></span>
                 </div>
-                <p class="hidden text-xs text-slate-500 sm:block">
-                  Butibori Nagar Parishad • Flow Monitoring, AI Demand Forecasting &amp; Advisory Allocation
+                <p id="hdrSubtitle" class="hidden text-xs text-slate-500 sm:block">
+                  All-India Cities &amp; Villages • Live Open-Meteo Hydrology, OSM Infrastructure &amp; WRIS Records
                 </p>
               </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 shadow-2xs">
+                <i data-lucide="globe" class="h-3.5 w-3.5 shrink-0 text-[#0284C7]"></i>
+                <select
+                  id="languageSelect"
+                  onchange="setLanguage(this.value)"
+                  aria-label="Select Indian Language"
+                  class="max-w-[140px] bg-transparent text-xs font-medium text-[#0B1D39] focus:outline-none"
+                ></select>
+              </div>
+              <form
+                onsubmit="searchWeatherLocation(event)"
+                class="flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 shadow-2xs focus-within:border-sky-400"
+              >
+                <i data-lucide="map-pin" class="h-3.5 w-3.5 shrink-0 text-sky-600"></i>
+                <input
+                  id="weatherLocationInput"
+                  type="text"
+                  value="Butibori"
+                  placeholder="City / location (e.g. Mumbai)"
+                  aria-label="Enter location for live weather"
+                  class="w-36 bg-transparent text-xs font-medium text-[#0B1D39] placeholder:text-slate-400 focus:outline-none sm:w-44"
+                />
+                <button
+                  id="weatherSearchBtn"
+                  type="submit"
+                  class="inline-flex items-center gap-1 rounded-lg bg-[#0B1D39] px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-sky-700"
+                  title="Fetch real-time weather and update backdrop & 3D map"
+                >
+                  <i data-lucide="search" class="h-3 w-3"></i>
+                  <span class="hidden sm:inline">Go</span>
+                </button>
+                <button
+                  id="weatherRefreshBtn"
+                  type="button"
+                  onclick="refreshLiveWeather()"
+                  class="rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 hover:text-[#0B1D39]"
+                  title="Refresh real-time weather"
+                  aria-label="Refresh real-time weather"
+                >
+                  <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+                </button>
+              </form>
+
               <button
                 id="toggleTelemetryBtn"
                 onclick="toggleLiveTelemetry()"
@@ -149,24 +202,6 @@
               >
                 <i data-lucide="pause" class="h-3.5 w-3.5 text-sky-600"></i>
                 <span class="hidden sm:inline">Pause Live Feed</span>
-              </button>
-
-              <button
-                id="runSimBtn"
-                onclick="runWaterShortageSimulation()"
-                class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#0B1D39] to-[#0284C7] px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:brightness-110"
-              >
-                <i data-lucide="zap" class="h-3.5 w-3.5 text-cyan-300"></i>
-                Run Water Shortage Simulation
-              </button>
-
-              <button
-                id="resetSimBtn"
-                onclick="resetSimulation()"
-                class="hidden items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-rose-700"
-              >
-                <i data-lucide="rotate-ccw" class="h-3.5 w-3.5"></i>
-                Reset Simulation
               </button>
 
               <button
@@ -183,38 +218,6 @@
             </div>
           </div>
         </header>
-
-        <!-- Shortage Banner -->
-        <div
-          id="shortageBanner"
-          class="hidden border-b border-rose-200 bg-rose-50/90"
-        >
-          <div
-            class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-rose-900 sm:px-6 lg:px-8"
-          >
-            <div class="flex items-center gap-2 font-medium">
-              <i data-lucide="bar-chart-3" class="h-4 w-4 shrink-0 text-rose-600"></i>
-              <span>
-                <strong>Water Shortage Simulation Active:</strong> Reservoir reserves reduced, Zone B
-                demand surged (+32%), Line 03 pressure drop detected, and Smart Allocation proposals updated.
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <button
-                onclick="navigateTo('allocation')"
-                class="rounded-lg bg-rose-700 px-2.5 py-1 font-semibold text-white transition hover:bg-rose-800"
-              >
-                Inspect Proposed Allocation
-              </button>
-              <button
-                onclick="resetSimulation()"
-                class="rounded-lg border border-rose-300 bg-white px-2.5 py-1 font-medium text-rose-800 transition hover:bg-rose-100"
-              >
-                Reset Simulation
-              </button>
-            </div>
-          </div>
-        </div>
 
         <!-- Main Dynamic Content -->
         <main id="appMain" class="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8"></main>
@@ -234,6 +237,7 @@
     </div>
 
     <script src="./indiaStatesGeo.js"></script>
+    <script src="./i18n.js"></script>
     <script src="./data.js"></script>
     <script src="./app.js"></script>
   </body>

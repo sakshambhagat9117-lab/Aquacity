@@ -168,7 +168,7 @@ export function evaluateAnomalies(
         diagnostics.push({
           id: `DIAG-RES-${res.id}`,
           sensorId: res.id,
-          zoneId: zone?.id ?? 'Z-B',
+          zoneId: zone?.id ?? 'SEC-GUMGAON',
           zoneName: res.shortName,
           category: 'Flow Drop',
           severity: 'critical',
@@ -190,16 +190,16 @@ export function buildShortageSimulationAlerts(nowIso: string): WaterAlert[] {
   return [
     {
       id: `ALT-SIM-${Date.now()}-1`,
-      title: 'Abnormal flow detected in Zone B.',
+      title: 'Abnormal flow detected in Gumgaon Residential Belt.',
       message:
-        'Demand surge (+32%) and elevated intake draw detected on Zone B — MIDC Residential & Ward 4.',
+        'Demand surge (+32%) and elevated intake draw detected on MIDC Residential & Gumgaon Belt.',
       type: 'high_demand',
       severity: 'critical',
-      zoneId: 'Z-B',
-      zoneName: 'Zone B — MIDC Residential & Ward 4',
-      sensorId: 'FM-Z2-01',
+      zoneId: 'SEC-GUMGAON',
+      zoneName: 'MIDC Residential & Gumgaon Belt',
+      sensorId: 'FM-GUM-01',
       ruleExplanation:
-        'Rule: Flow rate exceeded +22% baseline threshold alongside +32% zone demand spike.',
+        'Rule: Flow rate exceeded +22% baseline threshold alongside +32% sector demand spike.',
       timestamp: nowIso,
       acknowledged: false,
     },
@@ -210,8 +210,8 @@ export function buildShortageSimulationAlerts(nowIso: string): WaterAlert[] {
         'Line 03 pressure fell by 32% (from 3.40 bar to 2.31 bar). Possible water loss identified. Inspection recommended.',
       type: 'possible_leakage',
       severity: 'critical',
-      zoneId: 'Z-B',
-      zoneName: 'Zone B — MIDC Residential & Ward 4',
+      zoneId: 'SEC-GUMGAON',
+      zoneName: 'MIDC Residential & Gumgaon Belt',
       sensorId: 'FM-LINE-03',
       ruleExplanation:
         'Rule: Pressure drop > 18% combined with > 12% supplied-vs-accounted water discrepancy.',
@@ -222,11 +222,11 @@ export function buildShortageSimulationAlerts(nowIso: string): WaterAlert[] {
       id: `ALT-SIM-${Date.now()}-3`,
       title: 'Low reservoir level & municipal supply shortage.',
       message:
-        'Wena Barrage & ESR-North reserves dropped below 38% capacity. Smart Allocation Engine generated revised zone proposals.',
+        'Wena Barrage & ESR-North reserves dropped below 38% capacity. Smart Allocation Engine generated revised distribution proposals.',
       type: 'supply_shortage',
       severity: 'warning',
-      zoneId: 'Z-C',
-      zoneName: 'Zone C — Industrial Corridor',
+      zoneId: 'SEC-IND-II',
+      zoneName: 'MIDC Industrial Corridor (Phase II)',
       ruleExplanation:
         'Rule: Total available supply fell below aggregated municipal demand; allocation weights triggered.',
       timestamp: nowIso,

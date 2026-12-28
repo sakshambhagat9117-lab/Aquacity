@@ -16,14 +16,12 @@ import { DemoBadge, SurfaceCard } from '../components/ui/MotionPrimitives';
 
 export const AllocationPage: React.FC = () => {
   const {
-    state,
     kpis,
     allocations,
+    liveWeather,
     updateZonePriority,
     setManualZoneAllocation,
     clearAllManualAllocations,
-    runWaterShortageSimulation,
-    resetSimulation,
   } = useAquaCity();
 
   const [proposalApprovedNotice, setProposalApprovedNotice] = useState(false);
@@ -54,22 +52,8 @@ export const AllocationPage: React.FC = () => {
               <strong>never automatically executed</strong> on physical valves or municipal pumps.
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {!state.simulationActive ? (
-              <button
-                onClick={runWaterShortageSimulation}
-                className="rounded-xl bg-[#0B1D39] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#132c52]"
-              >
-                Test Shortage Reallocation
-              </button>
-            ) : (
-              <button
-                onClick={resetSimulation}
-                className="rounded-xl border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-50"
-              >
-                Reset Simulation
-              </button>
-            )}
+          <div className="text-xs font-medium text-amber-900">
+            {liveWeather ? `${liveWeather.locationName}: ${liveWeather.conditionLabel} (${liveWeather.temperatureC}°C)` : 'Live hydrology sync'}
           </div>
         </div>
       </SurfaceCard>

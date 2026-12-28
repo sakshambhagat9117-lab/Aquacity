@@ -33,8 +33,15 @@ interface DashboardPageProps {
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
-  const { state, kpis, acknowledgeAlert, runWaterShortageSimulation, resetSimulation } =
-    useAquaCity();
+  const {
+    state,
+    kpis,
+    liveWeather,
+    nearbyVillages,
+    nearbyReservoirs,
+    t,
+    acknowledgeAlert,
+  } = useAquaCity();
 
   const supplyDemandDelta = kpis.totalSuppliedLiters - kpis.totalDemandLiters;
 
@@ -71,11 +78,41 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
   return (
     <div className="space-y-6">
+      {/* Live Hydrology + India-WRIS Telemetry Strip */}
+      {liveWeather && (
+        <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800">
+              LIVE HYDROLOGY
+            </span>
+            <span className="font-semibold text-[#0B1D39]">
+              {liveWeather.locationName}
+              {liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''}
+            </span>
+            <span className="font-mono-data text-slate-600">
+              Temp {liveWeather.temperatureC}°C • Rain {liveWeather.rainMm} mm • River Flow{' '}
+              <strong className="text-[#0284C7]">{liveWeather.riverDischargeM3s} m³/s</strong> • Soil{' '}
+              {liveWeather.soilMoisturePct}%
+            </span>
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+              {nearbyVillages.length} villages • {nearbyReservoirs.length} dams/reservoirs
+            </span>
+          </div>
+          <button
+            onClick={() => onNavigate('wris')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1D39] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-700"
+          >
+            {t('nav.wris')}
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </SurfaceCard>
+      )}
+
       {/* Top 6 Synchronized KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <SurfaceCard className="p-4" delay={0}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Water Supplied</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.supplied')}</span>
             <div className="rounded-lg bg-sky-50 p-2 text-sky-600">
               <Droplet className="h-4 w-4" />
             </div>
@@ -91,7 +128,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <SurfaceCard className="p-4" delay={0.04}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Total Consumer Demand</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.demand')}</span>
             <div className="rounded-lg bg-cyan-50 p-2 text-cyan-700">
               <TrendingUp className="h-4 w-4" />
             </div>
@@ -113,7 +150,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <SurfaceCard className="p-4" delay={0.08}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Reservoir Water Available</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.reservoir')}</span>
             <div className="rounded-lg bg-blue-50 p-2 text-blue-700">
               <Database className="h-4 w-4" />
             </div>
@@ -142,7 +179,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <SurfaceCard className="p-4" delay={0.12}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Distribution Efficiency</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.efficiency')}</span>
             <div className="rounded-lg bg-emerald-50 p-2 text-emerald-700">
               <Gauge className="h-4 w-4" />
             </div>
@@ -161,7 +198,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <SurfaceCard className="p-4" delay={0.16}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Monitored Supply Zones</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.zones')}</span>
             <div className="rounded-lg bg-slate-100 p-2 text-[#0B1D39]">
               <MapPin className="h-4 w-4" />
             </div>
@@ -182,7 +219,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
         <SurfaceCard className="p-4" delay={0.2}>
           <div className="flex items-start justify-between">
-            <span className="text-xs font-medium text-slate-500">Abnormal-Flow Alerts</span>
+            <span className="text-xs font-medium text-slate-500">{t('kpi.alerts')}</span>
             <div
               className={`rounded-lg p-2 ${
                 kpis.abnormalFlowAlertsCount > 0
@@ -221,26 +258,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                 <DemoBadge />
               </div>
               <p className="text-xs text-slate-500">
-                Hourly municipal flow balance across Butibori supply headers (kilolitres/hr)
+                Hourly municipal flow balance across supply headers (kilolitres/hr)
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              {!state.simulationActive ? (
-                <button
-                  onClick={runWaterShortageSimulation}
-                  className="rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-800 transition hover:bg-sky-100"
-                >
-                  Simulate Shortage Impact
-                </button>
-              ) : (
-                <button
-                  onClick={resetSimulation}
-                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100"
-                >
-                  Restore Baseline
-                </button>
-              )}
-            </div>
+            <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">
+              {liveWeather ? `Live condition: ${liveWeather.conditionLabel}` : 'Synced'}
+            </span>
           </div>
 
           <div className="h-72 w-full">

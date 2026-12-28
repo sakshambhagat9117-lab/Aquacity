@@ -49,8 +49,77 @@ h1, h2, h3, .font-display {
   }
 }
 
+@keyframes water-wave-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes haze-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateY(0) scaleY(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translateY(-6px) scaleY(1.04);
+  }
+}
+
 .animate-water-wave {
   animation: water-wave 7s linear infinite;
+}
+
+.animate-water-wave-slow {
+  animation: water-wave-reverse 11.5s linear infinite;
+}
+
+.animate-haze-pulse {
+  animation: haze-pulse 5.5s ease-in-out infinite;
+}
+
+@keyframes mist-drift {
+  0%, 100% {
+    transform: translateX(-3%);
+  }
+  50% {
+    transform: translateX(3%);
+  }
+}
+
+.animate-mist-drift {
+  animation: mist-drift 18s ease-in-out infinite;
+}
+
+@keyframes canopy-sway {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-canopy-sway {
+  animation: canopy-sway 7s ease-in-out infinite;
+}
+
+@keyframes haze-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 0.7;
+    transform: translateY(-8px);
+  }
+}
+
+.animate-haze-pulse {
+  animation: haze-pulse 6s ease-in-out infinite;
 }
 
 .water-column {

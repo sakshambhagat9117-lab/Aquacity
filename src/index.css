@@ -72,8 +72,36 @@
   }
 }
 
+@keyframes water-wave-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes haze-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateY(0) scaleY(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: translateY(-6px) scaleY(1.04);
+  }
+}
+
 .animate-water-wave {
   animation: water-wave 7s linear infinite;
+}
+
+.animate-water-wave-slow {
+  animation: water-wave-reverse 11.5s linear infinite;
+}
+
+.animate-haze-pulse {
+  animation: haze-pulse 5.5s ease-in-out infinite;
 }
 
 /* Print layout for municipal reports */

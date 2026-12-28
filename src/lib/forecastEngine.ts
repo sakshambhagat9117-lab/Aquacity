@@ -164,7 +164,7 @@ export function computeCityForecast(
     } else {
       drivers.push(`Pop. ${zone.population.toLocaleString('en-IN')} domestic curve`);
     }
-    if (simulationActive && zone.id === 'Z-B') {
+    if (simulationActive && zone.id === 'SEC-GUMGAON') {
       drivers.push('Active demand surge (+32% stress)');
     }
 

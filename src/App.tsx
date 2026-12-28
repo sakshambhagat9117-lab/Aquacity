@@ -13,6 +13,7 @@ import { ConsumersPage } from './pages/ConsumersPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AdminPage } from './pages/AdminPage';
+import { IndiaWaterWealthPage } from './pages/IndiaWaterWealthPage';
 import type { NavSection } from './types/water';
 
 const AquaCityWorkspace: React.FC = () => {
@@ -26,6 +27,8 @@ const AquaCityWorkspace: React.FC = () => {
         return <LiveFlowPage />;
       case 'map3d':
         return <IndiaMap3DPage onNavigate={setActiveSection} />;
+      case 'wris':
+        return <IndiaWaterWealthPage />;
       case 'forecast':
         return <ForecastPage />;
       case 'allocation':

@@ -20,7 +20,7 @@ export interface SensorTelemetryAdapter {
   readonly protocolLabel: string;
   sampleTick(
     sensors: FlowSensor[],
-    options: { simulationActive: boolean; tickIndex: number }
+    options: { simulationActive: boolean; simulationLevel?: 'low' | 'moderate' | 'high'; tickIndex: number }
   ): SensorTelemetryReading[];
 }
 
@@ -30,7 +30,7 @@ export interface SensorTelemetryAdapter {
 export const SimulatedDemoTelemetryAdapter: SensorTelemetryAdapter = {
   mode: 'DEMO_SIMULATOR',
   protocolLabel: 'Simulated IoT Stream (MQTT / LoRaWAN Ready)',
-  sampleTick(sensors, { simulationActive, tickIndex }) {
+  sampleTick(sensors, { simulationActive, simulationLevel, tickIndex }) {
     const now = new Date().toISOString();
     return sensors.map((sensor, idx) => {
       if (sensor.connectionStatus === 'disconnected') {
@@ -48,19 +48,22 @@ export const SimulatedDemoTelemetryAdapter: SensorTelemetryAdapter = {
       // Smooth wave + deterministic pseudo-jitter so live charts move naturally
       const phase = Math.sin((tickIndex + idx * 1.7) * 0.65);
       const microNoise = Math.cos((tickIndex * 1.3 + idx * 2.1)) * 0.015;
-      const isZoneB = sensor.zoneId === 'Z-B';
+      const isGumgaon = sensor.zoneId === 'SEC-GUMGAON';
       const isLine03 = sensor.pipelineId === 'PIPE-03';
 
       let targetFlow = sensor.baselineFlowLpm;
       let targetPressure = sensor.baselinePressureBar;
 
-      if (simulationActive) {
-        if (isZoneB || isLine03) {
-          // Surge + pressure drop in Zone B / Distribution Line 03 during shortage scenario
+      if (simulationLevel === 'high') {
+        targetFlow = sensor.baselineFlowLpm * 1.24;
+        targetPressure = sensor.baselinePressureBar * 1.16;
+      } else if (simulationActive || simulationLevel === 'low') {
+        if (isGumgaon || isLine03) {
+          // Surge + pressure drop in Gumgaon Belt / Distribution Line 03 during shortage scenario
           targetFlow = sensor.baselineFlowLpm * 1.29;
           targetPressure = sensor.baselinePressureBar * 0.68;
-        } else if (sensor.zoneId === 'Z-C' || sensor.zoneId === 'Z-F') {
-          // Constrained supply zones
+        } else if (sensor.zoneId === 'SEC-IND-II' || sensor.zoneId === 'SEC-SELDOH') {
+          // Constrained supply sectors
           targetFlow = sensor.baselineFlowLpm * 0.74;
           targetPressure = sensor.baselinePressureBar * 0.81;
         } else {
@@ -81,7 +84,7 @@ export const SimulatedDemoTelemetryAdapter: SensorTelemetryAdapter = {
       // 3-second tick equivalent scaled for readable demo totalizer progress
       const intervalMinutes = 0.25;
       const totalizerDeltaLiters = Math.round(flowRateLpm * intervalMinutes);
-      const lossRatio = simulationActive && (isZoneB || isLine03) ? 0.19 : 0.065;
+      const lossRatio = simulationActive && (isGumgaon || isLine03) ? 0.19 : 0.065;
       const accountedDeltaLiters = Math.round(totalizerDeltaLiters * (1 - lossRatio));
 
       return {

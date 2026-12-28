@@ -2,14 +2,29 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   buildHourlySeries,
   createInitialAquaCityState,
-  DEMO_RESERVOIRS,
-  DEMO_SENSORS,
-  DEMO_ZONES,
 } from '../data/demoData';
+import { INDIA_WATER_HOTSPOTS } from '../data/indiaGeo3d';
+import {
+  getLanguageMeta,
+  translate,
+  type IndianLanguageCode,
+  type IndianLanguageMeta,
+  type TranslationKey,
+} from '../i18n/indiaLanguages';
 import { computeSmartAllocations } from '../lib/allocationEngine';
-import { buildShortageSimulationAlerts, evaluateAnomalies } from '../lib/anomalyEngine';
+import { evaluateAnomalies } from '../lib/anomalyEngine';
 import { computeCityForecast } from '../lib/forecastEngine';
 import { SimulatedDemoTelemetryAdapter } from '../lib/iotAdapter';
+import {
+  fetchNearbyReservoirsLive,
+  fetchNearbyVillagesLive,
+  fetchRealtimeHydrology,
+  haversineKm,
+  searchIndiaPlaces,
+  type LiveHydrologyData,
+  type NearbyReservoirFeature,
+  type NearbyVillage,
+} from '../lib/realIndiaWaterService';
 import type {
   AlertThresholds,
   AllocationRecommendation,
@@ -21,7 +36,7 @@ import type {
   ZoneStatus,
 } from '../types/water';
 
-const STORAGE_KEY = 'aquacity_ai_state_v1';
+const STORAGE_KEY = 'aquacity_ai_state_v2';
 
 interface DashboardKPIs {
   totalSuppliedLiters: number;
@@ -41,8 +56,25 @@ interface AquaCityContextValue {
   allocations: AllocationRecommendation[];
   anomalies: AnomalyDiagnostic[];
   forecast: ReturnType<typeof computeCityForecast>;
-  runWaterShortageSimulation: () => void;
-  resetSimulation: () => void;
+  liveWeather: LiveHydrologyData | null;
+  weatherLoading: boolean;
+  weatherError: string | null;
+  nearbyVillages: NearbyVillage[];
+  nearbyReservoirs: NearbyReservoirFeature[];
+  villagesLoading: boolean;
+  language: IndianLanguageCode;
+  languageMeta: IndianLanguageMeta;
+  setLanguage: (code: IndianLanguageCode) => void;
+  t: (key: TranslationKey) => string;
+  searchAndSetWeatherLocation: (query: string) => Promise<void>;
+  selectWeatherCoords: (params: {
+    locationName: string;
+    adminRegion?: string;
+    country?: string;
+    lat: number;
+    lng: number;
+  }) => Promise<void>;
+  refreshLiveWeather: () => Promise<void>;
   resetAllDemoData: () => void;
   toggleLiveTelemetry: () => void;
   updateZonePriority: (zoneId: string, priorityWeight: number) => void;
@@ -84,7 +116,11 @@ function loadInitialState(): AquaCityState {
     ) {
       return createInitialAquaCityState();
     }
-    return parsed;
+    return {
+      ...parsed,
+      simulationLevel:
+        parsed.simulationLevel ?? (parsed.simulationActive ? 'low' : 'moderate'),
+    };
   } catch {
     return createInitialAquaCityState();
   }
@@ -92,6 +128,210 @@ function loadInitialState(): AquaCityState {
 
 export const AquaCityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<AquaCityState>(loadInitialState);
+  const [liveWeather, setLiveWeather] = useState<LiveHydrologyData | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState<boolean>(false);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [nearbyVillages, setNearbyVillages] = useState<NearbyVillage[]>([]);
+  const [nearbyReservoirs, setNearbyReservoirs] = useState<NearbyReservoirFeature[]>([]);
+  const [villagesLoading, setVillagesLoading] = useState<boolean>(false);
+  const [language, setLanguageState] = useState<IndianLanguageCode>(() => {
+    const saved = localStorage.getItem('aquacity_language');
+    return (saved as IndianLanguageCode) || 'en';
+  });
+
+  const setLanguage = useCallback((code: IndianLanguageCode) => {
+    setLanguageState(code);
+    try {
+      localStorage.setItem('aquacity_language', code);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const t = useCallback((key: TranslationKey) => translate(language, key), [language]);
+  const languageMeta = useMemo(() => getLanguageMeta(language), [language]);
+
+  const applyWeatherToState = useCallback((weather: LiveHydrologyData) => {
+    setLiveWeather(weather);
+    setWeatherError(null);
+    setState((prev) => {
+      const nextLevel = weather.backgroundRegime;
+      const isDryStress = nextLevel === 'low';
+      const nextSeason =
+        nextLevel === 'high' ? 'monsoon' : weather.temperatureC >= 30 ? 'summer' : 'winter';
+      return {
+        ...prev,
+        simulationActive: isDryStress,
+        simulationLevel: nextLevel,
+        hourlySeries: buildHourlySeries(isDryStress),
+        forecastSettings: {
+          ...prev.forecastSettings,
+          season: nextSeason,
+          ambientTempC: Math.min(45, Math.max(20, Math.round(weather.temperatureC))),
+        },
+      };
+    });
+  }, []);
+
+  const loadBaselineVillages = useCallback((lat: number, lng: number): NearbyVillage[] => {
+    let bestSpot = INDIA_WATER_HOTSPOTS[0];
+    let bestDist = Infinity;
+    for (const spot of INDIA_WATER_HOTSPOTS) {
+      const d = haversineKm(lat, lng, spot.lat, spot.lng);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSpot = spot;
+      }
+    }
+    return bestSpot.villages.map((v) => ({
+      name: v.name,
+      type: 'village',
+      lat: v.lat,
+      lng: v.lng,
+      distanceKm: haversineKm(lat, lng, v.lat, v.lng),
+      source: 'curated_baseline',
+    }));
+  }, []);
+
+  const selectWeatherCoords = useCallback(
+    async (params: {
+      locationName: string;
+      adminRegion?: string;
+      country?: string;
+      lat: number;
+      lng: number;
+    }) => {
+      setWeatherLoading(true);
+      setWeatherError(null);
+      setVillagesLoading(true);
+      setNearbyVillages(loadBaselineVillages(params.lat, params.lng));
+
+      const hydrologyPromise = fetchRealtimeHydrology({
+        locationName: params.locationName,
+        adminRegion: params.adminRegion ?? '',
+        country: params.country ?? 'India',
+        lat: params.lat,
+        lng: params.lng,
+      });
+
+      const villagesPromise = fetchNearbyVillagesLive(params.lat, params.lng).catch(() => null);
+      const reservoirsPromise = fetchNearbyReservoirsLive(params.lat, params.lng).catch(() => null);
+
+      try {
+        const w = await hydrologyPromise;
+        try {
+          localStorage.setItem(
+            'aquacity_weather_location',
+            JSON.stringify({
+              locationName: w.locationName,
+              adminRegion: w.adminRegion,
+              country: w.country,
+              lat: w.lat,
+              lng: w.lng,
+            })
+          );
+        } catch {
+          // ignore
+        }
+        applyWeatherToState(w);
+      } catch (err) {
+        setWeatherError(err instanceof Error ? err.message : 'Unable to fetch live hydrology.');
+      } finally {
+        setWeatherLoading(false);
+      }
+
+      const [liveVils, liveRes] = await Promise.all([villagesPromise, reservoirsPromise]);
+      if (liveVils && liveVils.length > 0) {
+        setNearbyVillages(liveVils);
+      }
+      if (liveRes) {
+        setNearbyReservoirs(liveRes);
+      }
+      setVillagesLoading(false);
+    },
+    [applyWeatherToState, loadBaselineVillages]
+  );
+
+  const searchAndSetWeatherLocation = useCallback(
+    async (query: string) => {
+      if (!query.trim()) return;
+      setWeatherLoading(true);
+      setWeatherError(null);
+      try {
+        const hits = await searchIndiaPlaces(query);
+        if (hits.length > 0) {
+          await selectWeatherCoords(hits[0]);
+          return;
+        }
+        const localHit = INDIA_WATER_HOTSPOTS.find(
+          (h) =>
+            h.name.toLowerCase().includes(query.toLowerCase()) ||
+            h.villages.some((v) => v.name.toLowerCase().includes(query.toLowerCase()))
+        );
+        if (localHit) {
+          await selectWeatherCoords({
+            locationName: localHit.name.split('(')[0].trim(),
+            adminRegion: localHit.state,
+            country: 'India',
+            lat: localHit.lat,
+            lng: localHit.lng,
+          });
+          return;
+        }
+        throw new Error(`No city or village found matching "${query}".`);
+      } catch (err) {
+        setWeatherError(err instanceof Error ? err.message : 'Location lookup failed.');
+        setWeatherLoading(false);
+      }
+    },
+    [selectWeatherCoords]
+  );
+
+  const refreshLiveWeather = useCallback(async () => {
+    const target = liveWeather
+      ? {
+          locationName: liveWeather.locationName,
+          adminRegion: liveWeather.adminRegion,
+          country: liveWeather.country,
+          lat: liveWeather.lat,
+          lng: liveWeather.lng,
+        }
+      : {
+          locationName: 'Butibori',
+          adminRegion: 'Maharashtra',
+          country: 'India',
+          lat: 20.922,
+          lng: 78.997,
+        };
+    await selectWeatherCoords(target);
+  }, [liveWeather, selectWeatherCoords]);
+
+  // Fetch live real-time weather on mount and every 5 minutes
+  useEffect(() => {
+    let initialTarget = {
+      locationName: 'Butibori',
+      adminRegion: 'Maharashtra',
+      country: 'India',
+      lat: 20.922,
+      lng: 78.997,
+    };
+    try {
+      const saved = localStorage.getItem('aquacity_weather_location');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed.lat === 'number' && typeof parsed.lng === 'number') {
+          initialTarget = parsed;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    void selectWeatherCoords(initialTarget);
+    const id = window.setInterval(() => {
+      void selectWeatherCoords(initialTarget);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [selectWeatherCoords]);
 
   // Persist demo state to LocalStorage
   useEffect(() => {
@@ -110,6 +350,7 @@ export const AquaCityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const nextTick = prev.tickCount + 1;
         const readings = SimulatedDemoTelemetryAdapter.sampleTick(prev.sensors, {
           simulationActive: prev.simulationActive,
+          simulationLevel: prev.simulationLevel,
           tickIndex: nextTick,
         });
         const readingById = new Map(readings.map((r) => [r.sensorId, r]));
@@ -203,139 +444,6 @@ export const AquaCityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => window.clearInterval(timer);
   }, [state.liveTelemetryRunning]);
 
-  const runWaterShortageSimulation = useCallback(() => {
-    setState((prev) => {
-      const nowIso = new Date().toISOString();
-
-      // 1. Reduce available reservoir water sharply into shortage condition
-      const resMultipliers: Record<string, number> = {
-        'RES-01': 0.36,
-        'RES-02': 0.32,
-        'RES-03': 0.41,
-        'RES-04': 0.38,
-      };
-      const updatedReservoirs = prev.reservoirs.map((res) => {
-        const targetPct = resMultipliers[res.id] ?? 0.37;
-        return {
-          ...res,
-          currentLevelLiters: Math.round(res.totalCapacityLiters * targetPct),
-          inflowLpm: Math.round(res.inflowLpm * 0.62),
-          outflowLpm: Math.round(res.outflowLpm * 1.15),
-        };
-      });
-
-      // 2. Increase demand in Zone B (+32%) and constrain municipal supply across zones
-      const supplyFactorByZone: Record<string, number> = {
-        'Z-A': 0.86,
-        'Z-B': 0.68, // Zone B faces simultaneous surge + supply deficit
-        'Z-C': 0.72,
-        'Z-D': 0.82,
-        'Z-E': 0.92,
-        'Z-F': 0.76,
-      };
-
-      const stressedZonesTemp = prev.zones.map((z) => {
-        const demand =
-          z.id === 'Z-B' ? Math.round(z.baseDemandLiters * 1.32) : z.baseDemandLiters;
-        const supply = Math.round(z.baseDemandLiters * (supplyFactorByZone[z.id] ?? 0.8));
-        const lossPct = z.id === 'Z-B' ? 17.8 : Number((z.distributionLossPct + 1.4).toFixed(1));
-        return {
-          ...z,
-          currentDemandLiters: demand,
-          currentSupplyLiters: supply,
-          distributionLossPct: lossPct,
-          pressureBar: z.id === 'Z-B' ? 2.31 : Number((z.pressureBar * 0.86).toFixed(2)),
-        };
-      });
-
-      // 3. Run allocation recommendation engine immediately
-      const totalConstrainedSupply = stressedZonesTemp.reduce(
-        (acc, z) => acc + z.currentSupplyLiters,
-        0
-      );
-      const recs = computeSmartAllocations(stressedZonesTemp, totalConstrainedSupply);
-      const recMap = new Map(recs.map((r) => [r.zoneId, r.proposedAllocationLiters]));
-
-      const updatedZones = stressedZonesTemp.map((z) => ({
-        ...z,
-        proposedAllocationLiters: recMap.get(z.id) ?? z.currentSupplyLiters,
-        status: deriveZoneStatus(z, z.id === 'Z-B'),
-      }));
-
-      // 4. Update sensors to reflect Zone B surge + Line 03 pressure drop
-      const updatedSensors = prev.sensors.map((s) => {
-        if (s.connectionStatus === 'disconnected') return s;
-        if (s.zoneId === 'Z-B' || s.pipelineId === 'PIPE-03') {
-          return {
-            ...s,
-            flowRateLpm: Math.round(s.baselineFlowLpm * 1.31),
-            pressureBar: Number((s.baselinePressureBar * 0.68).toFixed(2)),
-            accountedConsumerLiters: Math.round(s.totalSuppliedLiters * 0.81),
-            lastUpdated: nowIso,
-          };
-        }
-        return {
-          ...s,
-          flowRateLpm: Math.round(s.baselineFlowLpm * 0.79),
-          pressureBar: Number((s.baselinePressureBar * 0.84).toFixed(2)),
-          lastUpdated: nowIso,
-        };
-      });
-
-      const updatedPipelines = prev.pipelines.map((p) =>
-        p.id === 'PIPE-03'
-          ? { ...p, pressureBar: 2.31, flowLpm: 2340, status: 'critical' as const }
-          : p.toZoneId === 'Z-C' || p.toZoneId === 'Z-F'
-          ? { ...p, pressureBar: Number((p.pressureBar * 0.82).toFixed(2)), status: 'low' as const }
-          : p
-      );
-
-      // 5. Generate abnormal supply & shortage alerts
-      const newAlerts = buildShortageSimulationAlerts(nowIso);
-
-      return {
-        ...prev,
-        simulationActive: true,
-        lastTickAt: nowIso,
-        reservoirs: updatedReservoirs,
-        zones: updatedZones,
-        sensors: updatedSensors,
-        pipelines: updatedPipelines,
-        hourlySeries: buildHourlySeries(true),
-        alerts: [...newAlerts, ...prev.alerts.filter((a) => !a.id.startsWith('ALT-SIM-'))],
-      };
-    });
-  }, []);
-
-  const resetSimulation = useCallback(() => {
-    setState((prev) => {
-      const freshReservoirs = structuredClone(DEMO_RESERVOIRS);
-      const freshSensors = structuredClone(DEMO_SENSORS).map((s) => ({
-        ...s,
-        lastUpdated: s.connectionStatus === 'disconnected' ? s.lastUpdated : new Date().toISOString(),
-      }));
-      const restoredZones = structuredClone(DEMO_ZONES).map((z) => {
-        const existing = prev.zones.find((ez) => ez.id === z.id);
-        return {
-          ...z,
-          priorityWeight: existing?.priorityWeight ?? z.priorityWeight,
-          manualAllocationLiters: null,
-        };
-      });
-      return {
-        ...prev,
-        simulationActive: false,
-        lastTickAt: new Date().toISOString(),
-        zones: restoredZones,
-        reservoirs: freshReservoirs,
-        sensors: freshSensors,
-        pipelines: createInitialAquaCityState().pipelines,
-        hourlySeries: buildHourlySeries(false),
-        alerts: prev.alerts.filter((a) => !a.id.startsWith('ALT-SIM-')),
-      };
-    });
-  }, []);
-
   const resetAllDemoData = useCallback(() => {
     const fresh = createInitialAquaCityState();
     setState(fresh);
@@ -366,14 +474,14 @@ export const AquaCityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (z.id !== zoneId) return z;
         const safeDemand = Math.max(200000, baseDemandLiters);
         const currentDemand =
-          prev.simulationActive && z.id === 'Z-B' ? Math.round(safeDemand * 1.32) : safeDemand;
+          prev.simulationActive && z.id === 'SEC-GUMGAON' ? Math.round(safeDemand * 1.32) : safeDemand;
         return {
           ...z,
           baseDemandLiters: safeDemand,
           currentDemandLiters: currentDemand,
           status: deriveZoneStatus(
             { ...z, currentDemandLiters: currentDemand },
-            prev.simulationActive && z.id === 'Z-B'
+            prev.simulationActive && z.id === 'SEC-GUMGAON'
           ),
         };
       }),
@@ -541,8 +649,19 @@ export const AquaCityProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     allocations,
     anomalies,
     forecast,
-    runWaterShortageSimulation,
-    resetSimulation,
+    liveWeather,
+    weatherLoading,
+    weatherError,
+    nearbyVillages,
+    nearbyReservoirs,
+    villagesLoading,
+    language,
+    languageMeta,
+    setLanguage,
+    t,
+    searchAndSetWeatherLocation,
+    selectWeatherCoords,
+    refreshLiveWeather,
     resetAllDemoData,
     toggleLiveTelemetry,
     updateZonePriority,

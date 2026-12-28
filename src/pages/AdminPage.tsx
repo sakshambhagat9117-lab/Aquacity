@@ -16,9 +16,9 @@ export const AdminPage: React.FC = () => {
     resetAllDemoData,
   } = useAquaCity();
 
-  const [newSensorId, setNewSensorId] = useState('FM-Z1-03');
+  const [newSensorId, setNewSensorId] = useState('FM-BTB-03');
   const [newSensorLabel, setNewSensorLabel] = useState('Civic Sub-Trunk Check Meter');
-  const [newSensorZoneId, setNewSensorZoneId] = useState('Z-A');
+  const [newSensorZoneId, setNewSensorZoneId] = useState('SEC-BUTIBORI');
   const [newSensorFlow, setNewSensorFlow] = useState(640);
   const [resetNotice, setResetNotice] = useState(false);
 

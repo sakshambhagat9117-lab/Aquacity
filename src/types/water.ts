@@ -14,10 +14,13 @@ export type AlertType =
 
 export type SeasonProfile = 'winter' | 'summer' | 'monsoon';
 
+export type SimulationLevel = 'low' | 'moderate' | 'high';
+
 export type NavSection =
   | 'dashboard'
   | 'flow'
   | 'map3d'
+  | 'wris'
   | 'forecast'
   | 'allocation'
   | 'anomalies'
@@ -218,6 +221,7 @@ export interface AnomalyDiagnostic {
 
 export interface AquaCityState {
   simulationActive: boolean;
+  simulationLevel: SimulationLevel;
   liveTelemetryRunning: boolean;
   tickCount: number;
   lastTickAt: string;

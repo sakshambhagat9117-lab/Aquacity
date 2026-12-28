@@ -19,11 +19,39 @@
   let map3dSpinRemaining = 0;
   let map3dSavedCam = { pos: [15, 25, 27], target: [0, 0, 0] };
   let map3dSelectedStateName = 'Maharashtra';
-  let map3dSelectedZoneId = 'Z-B';
+  let map3dSelectedZoneId = 'SEC-GUMGAON';
   let map3dSelectedHotspot = E.INDIA_WATER_HOTSPOTS[0];
   let googleMapsKey = localStorage.getItem('aquacity_google_maps_key') || '';
   let googleMapsNotice = '';
   let cleanupThree3D = null;
+
+  // Real-time Open-Meteo Weather State (drives animated backdrop & 3D Map pin)
+  const WEATHER_LOC_KEY = 'aquacity_weather_location';
+  const DEFAULT_WEATHER_LOC = {
+    locationName: 'Butibori',
+    adminRegion: 'Maharashtra',
+    country: 'India',
+    lat: 20.922,
+    lng: 78.997,
+  };
+  let savedWeatherLoc = DEFAULT_WEATHER_LOC;
+  try {
+    const rawLoc = localStorage.getItem(WEATHER_LOC_KEY);
+    if (rawLoc) {
+      const pLoc = JSON.parse(rawLoc);
+      if (pLoc && typeof pLoc.lat === 'number' && typeof pLoc.lng === 'number') savedWeatherLoc = pLoc;
+    }
+  } catch (_) {}
+  let liveWeather = null;
+  let weatherLoading = false;
+  let weatherError = '';
+  let nearbyVillages = [];
+  let nearbyReservoirs = [];
+  let villagesLoading = false;
+  let map3dShowVillages = true;
+  let currentLang = localStorage.getItem('aquacity_language') || 'en';
+  const I18N = window.AquaCityI18n || { INDIAN_LANGUAGES: [{ code: 'en', englishName: 'English', nativeName: 'English' }], t: (_, k) => k };
+  function tr(key) { return I18N.t(currentLang, key); }
 
   // Filter / UI state
   let flowFilters = { search: '', zone: 'ALL', status: 'ALL' };
@@ -31,17 +59,18 @@
   let alertFilters = { severity: 'ALL', type: 'ALL', onlyUnack: false };
 
   const NAV_ITEMS = [
-    { id: 'dashboard', label: 'Overview Dashboard', icon: 'layout-dashboard', group: 'Operations' },
-    { id: 'flow', label: 'Live Flow Monitoring', icon: 'activity', group: 'Operations' },
-    { id: 'map3d', label: '3D Indian Water Map', icon: 'globe', group: 'Operations' },
-    { id: 'forecast', label: 'AI Demand Forecast', icon: 'brain-circuit', group: 'Intelligence' },
-    { id: 'allocation', label: 'Smart Allocation', icon: 'sliders', group: 'Intelligence' },
-    { id: 'anomalies', label: 'Leakage & Anomalies', icon: 'shield-alert', group: 'Intelligence' },
-    { id: 'reservoirs', label: 'Reservoir Storage', icon: 'database', group: 'Infrastructure' },
-    { id: 'consumers', label: 'Consumer Registry', icon: 'users', group: 'Infrastructure' },
-    { id: 'alerts', label: 'Alert Centre', icon: 'bell', group: 'Governance' },
-    { id: 'reports', label: 'Reports & Exports', icon: 'file-spreadsheet', group: 'Governance' },
-    { id: 'admin', label: 'Administration', icon: 'settings', group: 'Governance' },
+    { id: 'dashboard', key: 'nav.dashboard', icon: 'layout-dashboard', group: 'Operations' },
+    { id: 'flow', key: 'nav.flow', icon: 'activity', group: 'Operations' },
+    { id: 'map3d', key: 'nav.map3d', icon: 'globe', group: 'Operations' },
+    { id: 'wris', key: 'nav.wris', icon: 'waves', group: 'Operations' },
+    { id: 'forecast', key: 'nav.forecast', icon: 'brain-circuit', group: 'Intelligence' },
+    { id: 'allocation', key: 'nav.allocation', icon: 'sliders', group: 'Intelligence' },
+    { id: 'anomalies', key: 'nav.anomalies', icon: 'shield-alert', group: 'Intelligence' },
+    { id: 'reservoirs', key: 'nav.reservoirs', icon: 'database', group: 'Infrastructure' },
+    { id: 'consumers', key: 'nav.consumers', icon: 'users', group: 'Infrastructure' },
+    { id: 'alerts', key: 'nav.alerts', icon: 'bell', group: 'Governance' },
+    { id: 'reports', key: 'nav.reports', icon: 'file-spreadsheet', group: 'Governance' },
+    { id: 'admin', key: 'nav.admin', icon: 'settings', group: 'Governance' },
   ];
 
   const ZONE_COLORS = {
@@ -56,7 +85,10 @@
       const raw = localStorage.getItem(E.STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.zones)) return parsed;
+        if (parsed && Array.isArray(parsed.zones)) {
+          if (!parsed.simulationLevel) parsed.simulationLevel = parsed.simulationActive ? 'low' : 'moderate';
+          return parsed;
+        }
       }
     } catch (_) {}
     return E.createInitialState();
@@ -66,6 +98,234 @@
     try {
       localStorage.setItem(E.STORAGE_KEY, JSON.stringify(state));
     } catch (_) {}
+  }
+
+  function describeWmoCode(code) {
+    if (code === 0) return 'Clear Sky';
+    if (code <= 2) return 'Partly Cloudy';
+    if (code === 3) return 'Overcast';
+    if (code === 45 || code === 48) return 'Fog / Mist';
+    if (code >= 51 && code <= 57) return 'Drizzle';
+    if (code >= 61 && code <= 67) return 'Rain';
+    if (code >= 71 && code <= 77) return 'Snow / Hail';
+    if (code >= 80 && code <= 82) return 'Rain Showers';
+    if (code >= 85 && code <= 86) return 'Heavy Showers';
+    if (code >= 95) return 'Thunderstorm';
+    return 'Fair Weather';
+  }
+
+  function deriveRegimeFromWeather(cur) {
+    const highRunoff = cur.riverDischargeM3s > 0 && cur.riverDischargeMeanM3s > 0 && cur.riverDischargeM3s >= Math.max(25, cur.riverDischargeMeanM3s * 1.8);
+    const wet =
+      cur.rainMm > 0.1 ||
+      cur.precipitationMm > 0.1 ||
+      (cur.weatherCode >= 51 && cur.weatherCode <= 67) ||
+      (cur.weatherCode >= 80 && cur.weatherCode <= 82) ||
+      cur.weatherCode >= 95 ||
+      highRunoff ||
+      (cur.soilMoisturePct ?? 25) >= 42;
+    if (wet) return 'high';
+    const lowInflow = cur.riverDischargeMeanM3s > 1 && cur.riverDischargeM3s < cur.riverDischargeMeanM3s * 0.45;
+    if (cur.temperatureC >= 35 || cur.humidityPct <= 28 || lowInflow || (cur.soilMoisturePct ?? 25) <= 16) return 'low';
+    return 'moderate';
+  }
+
+  function haversineKm(lat1, lng1, lat2, lng2) {
+    const R = 6371;
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLng = ((lng2 - lng1) * Math.PI) / 180;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+    return Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
+  }
+
+  function baselineVillagesFor(lat, lng) {
+    let best = E.INDIA_WATER_HOTSPOTS[0];
+    let bestD = Infinity;
+    E.INDIA_WATER_HOTSPOTS.forEach((sp) => {
+      const d = haversineKm(lat, lng, sp.lat, sp.lng);
+      if (d < bestD) { bestD = d; best = sp; }
+    });
+    return (best.villages || []).map((v) => ({ name: v.name, type: 'village', lat: v.lat, lng: v.lng, distanceKm: haversineKm(lat, lng, v.lat, v.lng) }));
+  }
+
+  async function fetchWeatherForCoords(loc) {
+    weatherLoading = true;
+    villagesLoading = true;
+    weatherError = '';
+    nearbyVillages = baselineVillagesFor(loc.lat, loc.lng);
+    renderSidebarAndChrome();
+    try {
+      const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lng}&current=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code,wind_speed_10m&hourly=soil_moisture_0_to_1cm,et0_fao_evapotranspiration&forecast_days=1&timezone=auto`;
+      const fUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${loc.lat}&longitude=${loc.lng}&daily=river_discharge,river_discharge_mean,river_discharge_max&forecast_days=7`;
+      const vQuery = `[out:json][timeout:10];node["place"~"village|hamlet|town|suburb"](around:20000,${loc.lat},${loc.lng});out 24;`;
+      const rQuery = `[out:json][timeout:10];(node["waterway"="dam"](around:40000,${loc.lat},${loc.lng});way["water"="reservoir"](around:40000,${loc.lat},${loc.lng}););out center 14;`;
+
+      const [res, fRes] = await Promise.all([fetch(wUrl), fetch(fUrl).catch(() => null)]);
+      if (!res.ok) throw new Error(`Weather API error (${res.status})`);
+      const data = await res.json();
+      const cur = data.current || {};
+      const temperatureC = Number((cur.temperature_2m ?? 28).toFixed(1));
+      const humidityPct = Math.round(cur.relative_humidity_2m ?? 50);
+      const precipitationMm = Number((cur.precipitation ?? 0).toFixed(2));
+      const rainMm = Number((cur.rain ?? 0).toFixed(2));
+      const weatherCode = Number(cur.weather_code ?? 0);
+      const windKmh = Number((cur.wind_speed_10m ?? 0).toFixed(1));
+      const hIdx = Math.min(new Date().getHours(), ((data.hourly && data.hourly.soil_moisture_0_to_1cm) || []).length - 1);
+      const soilMoisturePct = Number((((data.hourly && data.hourly.soil_moisture_0_to_1cm && data.hourly.soil_moisture_0_to_1cm[hIdx]) ?? 0.22) * 100).toFixed(1));
+      const evapotranspirationMm = Number(((data.hourly && data.hourly.et0_fao_evapotranspiration && data.hourly.et0_fao_evapotranspiration[hIdx]) ?? 0.15).toFixed(2));
+
+      let riverDischargeM3s = 0;
+      let riverDischargeMeanM3s = 0;
+      let dailyDischargeSeries = [];
+      if (fRes && fRes.ok) {
+        const fj = await fRes.json();
+        const fd = fj.daily;
+        if (fd && Array.isArray(fd.time) && fd.time.length) {
+          riverDischargeM3s = Number((fd.river_discharge[0] ?? 0).toFixed(2));
+          riverDischargeMeanM3s = Number((fd.river_discharge_mean[0] ?? 0).toFixed(2));
+          dailyDischargeSeries = fd.time.map((date, i) => ({
+            date,
+            dischargeM3s: Number((fd.river_discharge[i] ?? 0).toFixed(2)),
+            meanM3s: Number((fd.river_discharge_mean[i] ?? 0).toFixed(2)),
+            maxM3s: Number((fd.river_discharge_max[i] ?? 0).toFixed(2)),
+          }));
+        }
+      }
+
+      const backgroundRegime = deriveRegimeFromWeather({
+        temperatureC,
+        humidityPct,
+        precipitationMm,
+        rainMm,
+        weatherCode,
+        soilMoisturePct,
+        riverDischargeM3s,
+        riverDischargeMeanM3s,
+      });
+
+      savedWeatherLoc = loc;
+      try { localStorage.setItem(WEATHER_LOC_KEY, JSON.stringify(loc)); } catch (_) {}
+
+      liveWeather = {
+        locationName: loc.locationName,
+        adminRegion: loc.adminRegion || '',
+        country: loc.country || 'India',
+        lat: loc.lat,
+        lng: loc.lng,
+        temperatureC,
+        humidityPct,
+        precipitationMm,
+        rainMm,
+        windKmh,
+        soilMoisturePct,
+        evapotranspirationMm,
+        riverDischargeM3s,
+        dailyDischargeSeries,
+        weatherCode,
+        conditionLabel: describeWmoCode(weatherCode),
+        backgroundRegime,
+        fetchedAt: new Date().toISOString(),
+      };
+
+      state.forecastSettings.ambientTempC = Math.round(Math.min(45, Math.max(20, temperatureC)));
+      state.simulationLevel = backgroundRegime;
+      state.simulationActive = backgroundRegime === 'low';
+      state.hourlySeries = E.buildHourlySeries(state.simulationActive);
+      saveState();
+      weatherLoading = false;
+      render();
+
+      Promise.all([
+        fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(vQuery)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch(`https://overpass-api.de/api/interpreter?data=${encodeURIComponent(rQuery)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]).then(([vj, rj]) => {
+        if (vj && Array.isArray(vj.elements) && vj.elements.length) {
+          const seenV = new Set();
+          const vList = [];
+          vj.elements.forEach((el) => {
+            const nm = el.tags && (el.tags['name:en'] || el.tags.name);
+            if (!nm || seenV.has(nm.toLowerCase())) return;
+            seenV.add(nm.toLowerCase());
+            vList.push({ name: nm, type: (el.tags && el.tags.place) || 'village', lat: el.lat, lng: el.lon, distanceKm: haversineKm(loc.lat, loc.lng, el.lat, el.lon) });
+          });
+          if (vList.length) nearbyVillages = vList.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 18);
+        }
+        if (rj && Array.isArray(rj.elements)) {
+          const seenR = new Set();
+          const rList = [];
+          rj.elements.forEach((el) => {
+            const nm = el.tags && (el.tags['name:en'] || el.tags.name);
+            const rLat = el.lat ?? (el.center && el.center.lat);
+            const rLng = el.lon ?? (el.center && el.center.lon);
+            if (!nm || rLat == null || rLng == null || seenR.has(nm.toLowerCase())) return;
+            seenR.add(nm.toLowerCase());
+            rList.push({ name: nm, kind: el.tags && el.tags.waterway === 'dam' ? 'dam' : 'reservoir', lat: rLat, lng: rLng, distanceKm: haversineKm(loc.lat, loc.lng, rLat, rLng) });
+          });
+          nearbyReservoirs = rList.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 10);
+        }
+        villagesLoading = false;
+        if (activeSection === 'map3d' || activeSection === 'wris' || activeSection === 'dashboard') render();
+      });
+    } catch (err) {
+      weatherLoading = false;
+      villagesLoading = false;
+      weatherError = err && err.message ? err.message : 'Unable to fetch live weather.';
+      renderSidebarAndChrome();
+    }
+  }
+
+  async function geocodeAndFetchWeather(query) {
+    const trimmed = (query || '').trim();
+    if (!trimmed) return;
+    weatherLoading = true;
+    weatherError = '';
+    renderSidebarAndChrome();
+    try {
+      const nomUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(trimmed)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=5`;
+      const nomRes = await fetch(nomUrl, { headers: { Accept: 'application/json' } }).catch(() => null);
+      if (nomRes && nomRes.ok) {
+        const rows = await nomRes.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+          const r = rows[0];
+          await fetchWeatherForCoords({
+            locationName: r.name || r.display_name.split(',')[0].trim(),
+            adminRegion: (r.address && (r.address.state || r.address.state_district)) || 'India',
+            country: 'India',
+            lat: Number(r.lat),
+            lng: Number(r.lon),
+          });
+          return;
+        }
+      }
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(trimmed)}&count=1&language=en&format=json`;
+      const res = await fetch(geoUrl);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.results && data.results.length > 0) {
+          const hit = data.results[0];
+          await fetchWeatherForCoords({
+            locationName: hit.name,
+            adminRegion: hit.admin1 || '',
+            country: hit.country || 'India',
+            lat: hit.latitude,
+            lng: hit.longitude,
+          });
+          return;
+        }
+      }
+      const localMatch = E.INDIA_WATER_HOTSPOTS.find(
+        (h) => h.name.toLowerCase().includes(trimmed.toLowerCase()) || (h.villages || []).some((v) => v.name.toLowerCase().includes(trimmed.toLowerCase()))
+      );
+      if (localMatch) {
+        await fetchWeatherForCoords({ locationName: localMatch.name.split('(')[0].trim(), adminRegion: localMatch.state, country: 'India', lat: localMatch.lat, lng: localMatch.lng });
+        return;
+      }
+      throw new Error(`Location "${trimmed}" not found.`);
+    } catch (err) {
+      weatherLoading = false;
+      weatherError = err && err.message ? err.message : 'Location lookup failed.';
+      renderSidebarAndChrome();
+    }
   }
 
   function fmtL(liters, compact = false) {
@@ -170,7 +430,7 @@
                 return `<button onclick="navigateTo('${item.id}')" class="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-[13px] font-medium transition ${
                   active ? 'border border-cyan-400/30 bg-gradient-to-r from-sky-500/25 to-cyan-500/15 text-white' : 'text-slate-300 hover:bg-white/6 hover:text-white'
                 }">
-                  <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="h-4 w-4 ${active ? 'text-cyan-300' : 'text-slate-400'}"></i><span>${item.label}</span></span>
+                  <span class="flex items-center gap-2.5"><i data-lucide="${item.icon}" class="h-4 w-4 ${active ? 'text-cyan-300' : 'text-slate-400'}"></i><span>${tr(item.key)}</span></span>
                   ${badge}
                 </button>`;
               })
@@ -181,7 +441,16 @@
       .join('');
 
     const currentItem = NAV_ITEMS.find((n) => n.id === activeSection) || NAV_ITEMS[0];
-    document.getElementById('pageTitle').textContent = currentItem.label;
+    document.getElementById('pageTitle').textContent = tr(currentItem.key);
+    const subEl = document.getElementById('hdrSubtitle');
+    if (subEl) subEl.textContent = tr('hdr.subtitle');
+    const langSel = document.getElementById('languageSelect');
+    if (langSel) {
+      if (langSel.options.length === 0) {
+        langSel.innerHTML = I18N.INDIAN_LANGUAGES.map((l) => `<option value="${l.code}">${l.nativeName} (${l.englishName})</option>`).join('');
+      }
+      langSel.value = currentLang;
+    }
     document.getElementById('streamTickTime').textContent = fmtTime(state.lastTickAt);
     document.getElementById('streamDot').className = `h-2 w-2 rounded-full ${state.liveTelemetryRunning ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'}`;
     document.getElementById('streamLabel').textContent = state.liveTelemetryRunning ? 'Demo Stream Active' : 'Stream Paused';
@@ -191,13 +460,33 @@
       ? `<i data-lucide="pause" class="h-3.5 w-3.5 text-sky-600"></i><span class="hidden sm:inline">Pause Live Feed</span>`
       : `<i data-lucide="play" class="h-3.5 w-3.5 text-emerald-600"></i><span class="hidden sm:inline">Resume Live Feed</span>`;
 
-    document.getElementById('runSimBtn').classList.toggle('hidden', state.simulationActive);
-    document.getElementById('runSimBtn').classList.toggle('inline-flex', !state.simulationActive);
-    document.getElementById('resetSimBtn').classList.toggle('hidden', !state.simulationActive);
-    document.getElementById('resetSimBtn').classList.toggle('inline-flex', state.simulationActive);
-    document.getElementById('shortageHeaderPill').classList.toggle('hidden', !state.simulationActive);
-    document.getElementById('shortageHeaderPill').classList.toggle('inline-flex', state.simulationActive);
-    document.getElementById('shortageBanner').classList.toggle('hidden', !state.simulationActive);
+    const lvl = state.simulationLevel || 'moderate';
+    const envBadge = document.getElementById('simEnvBadge');
+    if (envBadge) {
+      envBadge.textContent = liveWeather
+        ? `${liveWeather.locationName} • ${liveWeather.temperatureC}°C • ${liveWeather.conditionLabel}`
+        : weatherLoading
+        ? 'Syncing live weather...'
+        : 'Live Weather Sync';
+      envBadge.className = `inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+        lvl === 'high'
+          ? 'border-cyan-300 bg-cyan-50 text-cyan-900'
+          : lvl === 'low'
+          ? 'border-amber-300 bg-amber-50 text-amber-900'
+          : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      }`;
+    }
+    const errPill = document.getElementById('weatherErrorPill');
+    if (errPill) {
+      errPill.textContent = weatherError || '';
+      errPill.classList.toggle('hidden', !weatherError);
+      errPill.classList.toggle('inline-flex', Boolean(weatherError));
+    }
+    const hdrInp = document.getElementById('weatherLocationInput');
+    if (hdrInp && liveWeather && document.activeElement !== hdrInp) {
+      hdrInp.value = liveWeather.locationName;
+    }
+    syncBackdrop(lvl, liveWeather);
 
     const badgeEl = document.getElementById('headerAlertBadge');
     if (kpis.unackAlerts > 0) {
@@ -219,6 +508,7 @@
       case 'dashboard': renderDashboard(main); break;
       case 'flow': renderFlowPage(main); break;
       case 'map3d': renderMap3DPage(main); break;
+      case 'wris': renderWrisPage(main); break;
       case 'forecast': renderForecastPage(main); break;
       case 'allocation': renderAllocationPage(main); break;
       case 'anomalies': renderAnomaliesPage(main); break;
@@ -276,11 +566,9 @@
             <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 class="font-display text-base font-bold">Water Supply vs Consumer Demand (24h Cycle)</h2>
-                <p class="text-xs text-slate-500">Hourly municipal flow balance across Butibori supply headers (kL/hr)</p>
+                <p class="text-xs text-slate-500">Hourly municipal flow balance across supply headers (kL/hr)</p>
               </div>
-              <button onclick="${state.simulationActive ? 'resetSimulation()' : 'runWaterShortageSimulation()'}" class="rounded-lg border px-2.5 py-1.5 text-xs font-medium ${state.simulationActive ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-sky-200 bg-sky-50 text-sky-800'}">
-                ${state.simulationActive ? 'Restore Baseline' : 'Simulate Shortage Impact'}
-              </button>
+              <span class="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800">${liveWeather ? `Live condition: ${liveWeather.conditionLabel}` : 'Synced'}</span>
             </div>
             <div class="h-72"><canvas id="dashSupplyDemandChart"></canvas></div>
           </div>
@@ -572,10 +860,46 @@
   }
 
   function build3DInspectorHtml() {
+    const weatherCardHtml = liveWeather
+      ? `<div class="mb-4 rounded-xl border p-3.5 text-xs ${
+          liveWeather.backgroundRegime === 'high'
+            ? 'border-cyan-200 bg-cyan-50/75 text-cyan-950'
+            : liveWeather.backgroundRegime === 'low'
+            ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+            : 'border-emerald-200 bg-emerald-50/75 text-emerald-950'
+        }">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-wider opacity-75">Pinned Real-Time Location Weather</div>
+              <div class="mt-0.5 font-display text-sm font-bold text-[#0B1D39]">${liveWeather.locationName}${liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''}</div>
+              <div class="font-mono-data text-[10px] text-slate-600">${liveWeather.lat.toFixed(3)}°N, ${liveWeather.lng.toFixed(3)}°E • ${liveWeather.conditionLabel}</div>
+            </div>
+            <span class="rounded-full bg-white/90 px-2 py-0.5 font-mono-data text-xs font-bold text-[#0B1D39] shadow-2xs">${liveWeather.temperatureC}°C</span>
+          </div>
+          <div class="mt-2.5 grid grid-cols-3 gap-2 text-[11px]">
+            <div class="rounded-lg bg-white/80 px-2 py-1.5"><div class="text-[10px] text-slate-500">Rain</div><div class="font-mono-data font-bold text-[#0B1D39]">${liveWeather.rainMm} mm</div></div>
+            <div class="rounded-lg bg-white/80 px-2 py-1.5"><div class="text-[10px] text-slate-500">River Flow</div><div class="font-mono-data font-bold text-[#0284C7]">${liveWeather.riverDischargeM3s} m³/s</div></div>
+            <div class="rounded-lg bg-white/80 px-2 py-1.5"><div class="text-[10px] text-slate-500">Soil Moist.</div><div class="font-mono-data font-bold text-[#0B1D39]">${liveWeather.soilMoisturePct}%</div></div>
+          </div>
+        </div>`
+      : '';
+
+    const vList = nearbyVillages.length ? nearbyVillages : (map3dSelectedHotspot.villages || []).map((v) => ({ ...v, distanceKm: 0 }));
+    const villagesCardHtml = `
+      <div class="mb-4 rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs">
+        <div class="flex items-center justify-between"><span class="font-semibold text-[#0B1D39]">${tr('map.villagesTitle')}</span><span class="font-mono-data text-[10px] text-emerald-700">${villagesLoading ? 'Scanning OSM...' : `${vList.length} villages • ${nearbyReservoirs.length} dams`}</span></div>
+        <div class="mt-2 flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+          ${vList.map((v) => `<button onclick="selectVillageCoord('${v.name.replace(/'/g, '')}', ${v.lat}, ${v.lng})" class="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-950 hover:bg-emerald-50">${v.name}${v.distanceKm ? `<span class="font-mono-data text-[9px] text-emerald-700">${v.distanceKm}km</span>` : ''}</button>`).join('')}
+        </div>
+        ${nearbyReservoirs.length ? `<div class="mt-2 border-t border-slate-200 pt-1.5 text-[11px] text-slate-600"><strong>Nearby Dams:</strong> ${nearbyReservoirs.slice(0, 4).map((r) => `${r.name} (${r.distanceKm}km)`).join(', ')}</div>` : ''}
+      </div>`;
+
     if (map3dScope === 'india') {
       const h = map3dSelectedHotspot;
       return `
         <div class="space-y-4">
+          ${weatherCardHtml}
+          ${villagesCardHtml}
           <div class="border-b border-slate-200/80 pb-3">
             <div class="flex items-center justify-between"><span class="font-mono-data text-xs font-bold text-sky-700">INDIA ATLAS • ${map3dSelectedStateName.toUpperCase()}</span><span class="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-800">DEMO CONTEXT</span></div>
             <h2 class="mt-1 font-display text-lg font-bold">${h.name}</h2>
@@ -600,6 +924,7 @@
     const gap = z.currentSupplyLiters - z.currentDemandLiters;
     return `
       <div class="space-y-4">
+        ${weatherCardHtml}
         <div class="flex items-start justify-between gap-2 border-b border-slate-200/80 pb-3">
           <div>
             <span class="font-mono-data text-xs font-bold text-sky-700">${z.code} • ${z.wardRange}</span>
@@ -745,6 +1070,66 @@
           clickables.push(lbl);
         }
       });
+
+      if (liveWeather) {
+        const clampedLng = Math.min(97.5, Math.max(67.5, liveWeather.lng));
+        const clampedLat = Math.min(37.5, Math.max(6.5, liveWeather.lat));
+        const [wx, wz] = indiaToXZ(clampedLng, clampedLat);
+        const regimeCol =
+          liveWeather.backgroundRegime === 'high' ? 0x06b6d4 : liveWeather.backgroundRegime === 'low' ? 0xf59e0b : 0x10b981;
+        const stem = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.24, 5.2, 16),
+          new THREE.MeshStandardMaterial({ color: regimeCol, emissive: regimeCol, emissiveIntensity: 0.7 })
+        );
+        stem.position.set(wx, 1.55 + 2.6, wz);
+        scene.add(stem);
+        const head = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.68, 0),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: regimeCol, emissiveIntensity: 0.85 })
+        );
+        head.position.set(wx, 1.55 + 5.6, wz);
+        scene.add(head);
+        const wxRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.75, 1.15, 36),
+          new THREE.MeshBasicMaterial({ color: regimeCol, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        wxRing.rotation.x = -Math.PI / 2;
+        wxRing.position.set(wx, 1.78, wz);
+        scene.add(wxRing);
+        pulseRings.push(wxRing);
+
+        const wxLbl = createLabelSprite(
+          THREE,
+          `${liveWeather.locationName} • ${liveWeather.temperatureC}°C • ${liveWeather.riverDischargeM3s} m³/s`,
+          true,
+          map3dTheme === 'dark'
+        );
+        wxLbl.position.set(wx, 8.35, wz);
+        scene.add(wxLbl);
+      }
+
+      if (map3dShowVillages) {
+        const vDraw = nearbyVillages.length ? nearbyVillages : (map3dSelectedHotspot.villages || []);
+        vDraw.slice(0, 14).forEach((v) => {
+          const [vx, vz] = indiaToXZ(Math.min(97.5, Math.max(67.5, v.lng)), Math.min(37.5, Math.max(6.5, v.lat)));
+          const pin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.9, 10), new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.45 }));
+          pin.position.set(vx, 2.0, vz);
+          pin.userData = { kind: 'village', village: v };
+          scene.add(pin);
+          clickables.push(pin);
+          if (map3dShowLabels) {
+            const vl = createStateLabelSprite(THREE, v.name, map3dTheme === 'dark');
+            vl.position.set(vx, 2.85, vz);
+            scene.add(vl);
+          }
+        });
+        nearbyReservoirs.slice(0, 8).forEach((r) => {
+          const [rx, rz] = indiaToXZ(Math.min(97.5, Math.max(67.5, r.lng)), Math.min(37.5, Math.max(6.5, r.lat)));
+          const box = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.85, 0.28), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.65 }));
+          box.position.set(rx, 2.0, rz);
+          scene.add(box);
+        });
+      }
     } else {
       const pad = new THREE.Mesh(new THREE.BoxGeometry(34, 0.8, 28), new THREE.MeshStandardMaterial({ color: map3dTheme === 'dark' ? 0x0f2544 : 0xdbeafe, roughness: 0.7 }));
       pad.position.y = -0.4;
@@ -834,12 +1219,31 @@
         if (d.kind === 'zone') { map3dSelectedZoneId = d.zoneId; render(); }
         else if (d.kind === 'hotspot') {
           map3dSelectedHotspot = d.hotspot;
+          fetchWeatherForCoords({
+            locationName: d.hotspot.name.split('(')[0].trim(),
+            adminRegion: d.hotspot.state,
+            country: 'India',
+            lat: d.hotspot.lat,
+            lng: d.hotspot.lng,
+          });
           if (d.hotspot.isPrimaryDemo) map3dScope = 'butibori';
+          render();
+        } else if (d.kind === 'village' && d.village) {
+          fetchWeatherForCoords({ locationName: d.village.name, adminRegion: map3dSelectedStateName, country: 'India', lat: d.village.lat, lng: d.village.lng });
           render();
         } else if (d.kind === 'state') {
           map3dSelectedStateName = d.stateName;
           const m = E.INDIA_WATER_HOTSPOTS.find((h) => h.state.toLowerCase().includes(d.stateName.toLowerCase()));
-          if (m) map3dSelectedHotspot = m;
+          if (m) {
+            map3dSelectedHotspot = m;
+            fetchWeatherForCoords({
+              locationName: m.name.split('(')[0].trim(),
+              adminRegion: m.state,
+              country: 'India',
+              lat: m.lat,
+              lng: m.lng,
+            });
+          }
           render();
         }
       }
@@ -907,15 +1311,22 @@
       googleMapsNotice = '';
       container.innerHTML = '';
       const el = document.createElement('gmp-map-3d');
-      el.setAttribute('center', map3dScope === 'india' ? '22.5,79.0,150000' : '20.922,78.997,290');
-      el.setAttribute('range', map3dScope === 'india' ? '2600000' : '3800');
-      el.setAttribute('tilt', map3dScope === 'india' ? '32' : '58');
+      el.setAttribute('center', map3dScope === 'india' ? (liveWeather ? `${liveWeather.lat},${liveWeather.lng},80000` : '22.5,79.0,150000') : '20.922,78.997,290');
+      el.setAttribute('range', map3dScope === 'india' ? (liveWeather ? '1100000' : '2600000') : '3800');
+      el.setAttribute('tilt', map3dScope === 'india' ? (liveWeather ? '42' : '32') : '58');
       el.setAttribute('heading', '335');
       el.setAttribute('mode', 'SATELLITE');
       el.style.width = '100%';
       el.style.height = '100%';
       el.style.display = 'block';
       if (map3dScope === 'india') {
+        if (liveWeather) {
+          const lmk = document.createElement('gmp-marker');
+          lmk.setAttribute('position', `${liveWeather.lat},${liveWeather.lng}`);
+          lmk.setAttribute('altitude-mode', 'RELATIVE_TO_GROUND');
+          lmk.setAttribute('title', `${liveWeather.locationName} (Live): ${liveWeather.temperatureC}°C • ${liveWeather.conditionLabel}`);
+          el.appendChild(lmk);
+        }
         E.INDIA_WATER_HOTSPOTS.forEach((spot) => {
           const mk = document.createElement('gmp-marker');
           mk.setAttribute('position', `${spot.lat},${spot.lng}`);
@@ -974,6 +1385,13 @@
             </form>
           </div>
           ${googleMapsNotice ? `<div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">${googleMapsNotice}</div>` : ''}
+          <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-3 text-xs">
+            <form onsubmit="searchWeatherLocation(event)" class="flex flex-wrap items-center gap-2">
+              <input id="mapWeatherLocationInput" type="text" value="${liveWeather ? liveWeather.locationName : savedWeatherLoc.locationName}" placeholder="Enter city or town (e.g. Nagpur, Mumbai, Jaipur)..." class="w-64 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#0B1D39] outline-none focus:border-sky-400 sm:w-72" />
+              <button type="submit" class="rounded-lg bg-[#0B1D39] px-3 py-1.5 font-semibold text-white hover:bg-sky-700">${weatherLoading ? 'Fetching...' : 'Pin Location & Sync Weather'}</button>
+            </form>
+            ${liveWeather ? `<div class="flex flex-wrap items-center gap-2"><span class="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 font-medium text-[#0B1D39]">${liveWeather.locationName}${liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''} • <strong>${liveWeather.temperatureC}°C</strong> • ${liveWeather.conditionLabel}</span><span class="rounded-full border px-2.5 py-1 font-semibold ${liveWeather.backgroundRegime === 'high' ? 'border-cyan-300 bg-cyan-50 text-cyan-900' : liveWeather.backgroundRegime === 'low' ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}">Backdrop: ${liveWeather.backgroundRegime === 'high' ? 'Flooded Rain' : liveWeather.backgroundRegime === 'low' ? 'Disaster / Heat' : 'Greenery'}</span></div>` : ''}
+          </div>
         </div>
 
         <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -995,7 +1413,7 @@
                   <input type="range" min="30" max="100" value="${map3dOpacity}" onchange="set3DOpacity(Number(this.value))" class="mt-1 w-full accent-cyan-400" />
                   <div class="flex gap-1.5 mt-2">
                     <button onclick="toggle3DLabels()" class="flex-1 rounded-lg py-1 text-[11px] font-medium ${map3dShowLabels ? 'border border-cyan-400/40 bg-sky-500/30 text-cyan-200' : 'bg-white/10 text-slate-400'}">${map3dScope === 'india' ? 'City Names' : 'Zone Labels'}</button>
-                    ${map3dScope === 'india' ? `<button onclick="toggle3DStates()" class="flex-1 rounded-lg py-1 text-[11px] font-medium ${map3dShowStates ? 'border border-cyan-400/40 bg-sky-500/30 text-cyan-200' : 'bg-white/10 text-slate-400'}">State Names</button>` : ''}
+                    ${map3dScope === 'india' ? `<button onclick="toggle3DStates()" class="flex-1 rounded-lg py-1 text-[11px] font-medium ${map3dShowStates ? 'border border-cyan-400/40 bg-sky-500/30 text-cyan-200' : 'bg-white/10 text-slate-400'}">State Names</button><button onclick="toggle3DVillages()" class="flex-1 rounded-lg py-1 text-[11px] font-medium ${map3dShowVillages ? 'border border-emerald-400/40 bg-emerald-500/30 text-emerald-200' : 'bg-white/10 text-slate-400'}">Villages</button>` : ''}
                   </div>
                 </div>
               ` : ''}
@@ -1009,6 +1427,97 @@
     const vp = document.getElementById('map3dViewport');
     if (map3dEngine === 'google_3d' && googleMapsKey.trim()) mountGoogle3DScene(vp);
     else mountThree3DScene(vp);
+  }
+
+  // ---------------- 2B. INDIA'S WATER WEALTH (WRIS) ----------------
+  function renderWrisPage(main) {
+    const W = E.INDIA_WATER_WEALTH;
+    const dischargeRows = (liveWeather && liveWeather.dailyDischargeSeries) || [];
+    main.innerHTML = `
+      <div class="space-y-6 fade-in-panel">
+        <div class="glass-panel rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">LIVE HYDROLOGY + INDIA-WRIS BASELINE</span>
+              <h2 class="mt-2 font-display text-xl font-bold text-[#0B1D39]">${tr('nav.wris')}</h2>
+              <p class="text-xs text-slate-600">Published CWC / NCIWRD records from indiawris.gov.in combined with real-time Open-Meteo river discharge, soil moisture, and OpenStreetMap villages/dams.</p>
+            </div>
+            <a href="https://indiawris.gov.in/wiki/doku.php?id=india_s_water_wealth" target="_blank" rel="noopener" class="rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100">India-WRIS Reference ↗</a>
+          </div>
+        </div>
+
+        ${liveWeather ? `
+          <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+            <div class="glass-panel rounded-2xl p-5 xl:col-span-7">
+              <h3 class="font-display text-base font-bold text-[#0B1D39]">Live Catchment Hydrology — ${liveWeather.locationName}${liveWeather.adminRegion ? `, ${liveWeather.adminRegion}` : ''}</h3>
+              <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[11px] text-slate-500">River Discharge</div><div class="mt-1 font-mono-data text-lg font-bold text-[#0284C7]">${liveWeather.riverDischargeM3s} m³/s</div></div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Soil Moisture</div><div class="mt-1 font-mono-data text-lg font-bold text-emerald-700">${liveWeather.soilMoisturePct}%</div></div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Evapotranspiration</div><div class="mt-1 font-mono-data text-lg font-bold text-amber-700">${liveWeather.evapotranspirationMm} mm/h</div></div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3"><div class="text-[11px] text-slate-500">Live Rain</div><div class="mt-1 font-mono-data text-lg font-bold text-[#0B1D39]">${liveWeather.rainMm} mm</div></div>
+              </div>
+              <div class="mt-4 h-56"><canvas id="wrisDischargeChart"></canvas></div>
+            </div>
+            <div class="glass-panel rounded-2xl p-5 xl:col-span-5 space-y-3">
+              <h3 class="font-display text-base font-bold text-[#0B1D39]">Nearby Dams, Reservoirs &amp; Villages</h3>
+              <div class="text-xs font-semibold text-sky-800">Dams &amp; Reservoirs (${nearbyReservoirs.length})</div>
+              <div class="max-h-28 space-y-1 overflow-y-auto text-xs">${nearbyReservoirs.length ? nearbyReservoirs.map((r) => `<div class="flex justify-between rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"><span><strong>${r.name}</strong> (${r.kind})</span><span class="font-mono-data text-slate-500">${r.distanceKm} km</span></div>`).join('') : '<div class="text-slate-500">Scanning OSM dams around selected location...</div>'}</div>
+              <div class="text-xs font-semibold text-emerald-800">${tr('map.villagesTitle')} (${nearbyVillages.length})</div>
+              <div class="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">${nearbyVillages.map((v) => `<button onclick="selectVillageCoord('${v.name.replace(/'/g, '')}', ${v.lat}, ${v.lng})" class="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2 py-1 text-[11px] font-medium text-emerald-950 hover:bg-emerald-100">${v.name} <span class="font-mono-data text-[10px]">${v.distanceKm}km</span></button>`).join('')}</div>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="glass-panel rounded-2xl p-5">
+          <h3 class="mb-3 font-display text-base font-bold text-[#0B1D39]">India-WRIS Macro National Water Budget</h3>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            ${W.nationalBudget.map((b) => `<div class="rounded-xl border border-slate-200 bg-white/85 p-3.5"><div class="text-[11px] text-slate-500">${b.metric}</div><div class="mt-1 font-display text-2xl font-bold text-[#0B1D39]">${b.value} <span class="font-mono-data text-xs text-[#0284C7]">${b.unit}</span></div><div class="mt-1 text-[11px] text-slate-600">${b.notes}</div></div>`).join('')}
+          </div>
+        </div>
+
+        <div class="glass-panel rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-display text-base font-bold text-[#0B1D39]">NWDP India Water Sector: Usage, Storage &amp; Wastage</h3>
+            <a href="https://nwdp.nwic.gov.in/about/indiawatersector" target="_blank" rel="noopener" class="text-xs font-semibold text-sky-700 hover:underline">nwdp.nwic.gov.in/about/indiawatersector ↗</a>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            ${(W.nwdpWaterSector || []).map((c) => `<div class="rounded-xl border border-slate-200 bg-white/85 p-3.5 text-xs"><div class="text-[10px] font-bold uppercase text-sky-700">${c.category}</div><div class="mt-0.5 font-display text-base font-bold text-[#0B1D39]">${c.headlineMetric}</div><div class="font-semibold">${c.title}</div><p class="mt-1 text-slate-600">${c.detail}</p></div>`).join('')}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+          <div class="glass-panel rounded-2xl p-5 xl:col-span-6"><h3 class="mb-3 font-display text-base font-bold">Per Capita Availability (m³/year)</h3><div class="h-60"><canvas id="wrisPerCapitaChart"></canvas></div></div>
+          <div class="glass-panel rounded-2xl p-5 xl:col-span-6"><h3 class="mb-3 font-display text-base font-bold">Sectoral Water Demand Projections (BCM)</h3><div class="h-60"><canvas id="wrisSectorChart"></canvas></div></div>
+        </div>
+
+        <div class="glass-panel rounded-2xl p-5">
+          <h3 class="mb-3 font-display text-base font-bold">India River Basin-Wise Water Wealth (BCM)</h3>
+          <div class="overflow-x-auto"><table class="w-full text-left text-xs"><thead><tr class="border-b border-slate-200 text-slate-500"><th class="pb-2">Basin</th><th class="pb-2">Surface Flow (BCM)</th><th class="pb-2">Groundwater (BCM)</th><th class="pb-2">Status</th></tr></thead><tbody class="divide-y divide-slate-100">${W.riverBasins.map((r) => `<tr><td class="py-2 font-semibold">${r.basin}</td><td class="py-2 font-mono-data font-bold text-[#0284C7]">${r.surfaceBcm}</td><td class="py-2 font-mono-data">${r.groundBcm ?? 'Composite'}</td><td class="py-2">${r.status}</td></tr>`).join('')}</tbody></table></div>
+        </div>
+      </div>
+    `;
+
+    if (dischargeRows.length && document.getElementById('wrisDischargeChart')) {
+      activeCharts.push(new Chart(document.getElementById('wrisDischargeChart'), {
+        type: 'line',
+        data: { labels: dischargeRows.map((d) => d.date), datasets: [{ label: 'River Discharge (m³/s)', data: dischargeRows.map((d) => d.dischargeM3s), borderColor: '#0284C7', backgroundColor: 'rgba(14,165,233,0.18)', fill: true }, { label: 'Climatological Mean', data: dischargeRows.map((d) => d.meanM3s), borderColor: '#10b981', borderDash: [4, 4] }] },
+        options: { responsive: true, maintainAspectRatio: false },
+      }));
+    }
+    if (document.getElementById('wrisPerCapitaChart')) {
+      activeCharts.push(new Chart(document.getElementById('wrisPerCapitaChart'), {
+        type: 'line',
+        data: { labels: W.perCapitaTrend.map((p) => p.year), datasets: [{ label: 'Per Capita (m³)', data: W.perCapitaTrend.map((p) => p.perCapitaM3), borderColor: '#0284C7', borderWidth: 3 }] },
+        options: { responsive: true, maintainAspectRatio: false },
+      }));
+    }
+    if (document.getElementById('wrisSectorChart')) {
+      activeCharts.push(new Chart(document.getElementById('wrisSectorChart'), {
+        type: 'bar',
+        data: { labels: W.sectoralDemandBcm.map((s) => s.sector), datasets: [{ label: '2010', data: W.sectoralDemandBcm.map((s) => s.y2010), backgroundColor: '#94a3b8' }, { label: '2025', data: W.sectoralDemandBcm.map((s) => s.y2025), backgroundColor: '#0ea5e9' }, { label: '2050', data: W.sectoralDemandBcm.map((s) => s.y2050), backgroundColor: '#0B1D39' }] },
+        options: { responsive: true, maintainAspectRatio: false },
+      }));
+    }
   }
 
   // ---------------- 3. AI DEMAND FORECAST ----------------
@@ -1157,16 +1666,51 @@
   // ---------------- 6. ANOMALIES ----------------
   function renderAnomaliesPage(main) {
     const diags = E.evaluateAnomalies(state);
+    const W = E.INDIA_WATER_WEALTH;
+    const wastageCards = (W.nwdpWaterSector || []).filter((x) => x.category === 'Wastage & Loss' || x.category === 'Usage');
+    const q = (window._anomFilter || '').toLowerCase();
+    const indiaRows = E.INDIA_WATER_HOTSPOTS.filter((s) => !q || s.name.toLowerCase().includes(q) || s.state.toLowerCase().includes(q) || (s.villages || []).some((v) => v.name.toLowerCase().includes(q)));
+
     main.innerHTML = `
       <div class="space-y-6 fade-in-panel">
+        <div class="glass-panel rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">NWDP WASTAGE + LIVE HYDROLOGY</span>
+              <h2 class="mt-1 font-display text-lg font-bold">All-India Leakage, Wastage &amp; Anomaly Surveillance</h2>
+              <p class="text-xs text-slate-600">NWDP wastage/pollution metrics (<a class="text-sky-700 underline" href="https://nwdp.nwic.gov.in/about/indiawatersector" target="_blank" rel="noopener">nwdp.nwic.gov.in/about/indiawatersector</a>) + live Open-Meteo hydrology anomalies across Indian cities &amp; villages.</p>
+            </div>
+            <form onsubmit="searchWeatherLocation(event)" class="flex gap-2">
+              <input type="text" placeholder="Audit city or village..." class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-sky-400" />
+              <button type="submit" class="rounded-xl bg-[#0B1D39] px-3 py-1.5 text-xs font-semibold text-white">Audit Location</button>
+            </form>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            ${wastageCards.map((c) => `<div class="rounded-xl border border-amber-200 bg-amber-50/55 p-3 text-xs"><div class="text-[10px] font-bold uppercase text-amber-800">NWDP • ${c.category}</div><div class="mt-0.5 font-display text-base font-bold">${c.headlineMetric}</div><p class="mt-1 text-slate-700">${c.detail}</p></div>`).join('')}
+          </div>
+          ${liveWeather ? `<div class="rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs"><strong>Live Catchment Audit (${liveWeather.locationName}):</strong> River Flow <strong>${liveWeather.riverDischargeM3s} m³/s</strong> • Evaporation ET₀ <strong>${liveWeather.evapotranspirationMm} mm/hr</strong> • Soil Moisture <strong>${liveWeather.soilMoisturePct}%</strong> • Rain <strong>${liveWeather.rainMm} mm</strong></div>` : ''}
+        </div>
+
+        <div class="glass-panel rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-display text-base font-bold">Pan-India Cities &amp; Villages Anomaly Registry (${indiaRows.length} Cities)</h3>
+            <input id="anomFilterInput" type="text" value="${window._anomFilter || ''}" oninput="window._anomFilter=this.value; renderPageQuick('anomFilterInput')" placeholder="Filter city, state or village..." class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-sky-400" />
+          </div>
+          ${nearbyVillages.length && liveWeather ? `<div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs"><div class="font-semibold mb-1.5">Live Overpass Villages Around ${liveWeather.locationName} (${nearbyVillages.length})</div><div class="flex flex-wrap gap-1.5">${nearbyVillages.map((v) => `<button onclick="selectVillageCoord('${v.name.replace(/'/g, '')}', ${v.lat}, ${v.lng})" class="rounded border border-emerald-200 bg-white px-2 py-0.5 text-[11px] text-emerald-950 hover:bg-emerald-100">${v.name} (${v.distanceKm}km)</button>`).join('')}</div></div>` : ''}
+          <div class="max-h-80 overflow-auto">
+            <table class="w-full min-w-[720px] text-left text-xs">
+              <thead><tr class="border-b border-slate-200 text-slate-500"><th class="pb-2">City &amp; State</th><th class="pb-2">Stress Risk</th><th class="pb-2">Loss &amp; Basin Profile</th><th class="pb-2">Villages (Click to Audit)</th><th class="pb-2 text-right">Action</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">${indiaRows.map((sp) => `<tr><td class="py-2"><div class="font-semibold">${sp.name}</div><div class="text-[11px] text-slate-500">${sp.state}</div></td><td class="py-2">${statusPill(sp.stressIndex >= 85 ? 'critical' : sp.stressIndex >= 70 ? 'low' : 'normal', `Stress ${sp.stressIndex}/100`)}</td><td class="py-2 text-slate-600">${sp.summary}</td><td class="py-2"><div class="flex flex-wrap gap-1">${(sp.villages || []).map((v) => `<button onclick="selectVillageCoord('${v.name.replace(/'/g, '')}', ${v.lat}, ${v.lng})" class="rounded border border-emerald-200 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] text-emerald-950 hover:bg-emerald-100">${v.name}</button>`).join('')}</div></td><td class="py-2 text-right"><button onclick="selectVillageCoord('${sp.name.split('(')[0].trim().replace(/'/g, '')}', ${sp.lat}, ${sp.lng})" class="rounded-lg bg-[#0B1D39] px-2.5 py-1 text-[11px] font-semibold text-white">Audit</button></td></tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
           <div>
-            <h2 class="font-display text-lg font-bold">Explainable Leakage &amp; Anomaly Detection</h2>
+            <h2 class="font-display text-lg font-bold">Municipal Pipe &amp; NRW Rule Engine</h2>
             <p class="text-xs text-slate-600">Rule-based monitoring of flow spikes (+${state.thresholds.flowSpikePct}%), flow drops (-${state.thresholds.flowDropPct}%), pressure drops (-${state.thresholds.pressureDropPct}%), and NRW loss (&gt;${state.thresholds.unaccountedLossPct}%).</p>
           </div>
-          <button onclick="${state.simulationActive ? 'resetSimulation()' : 'runWaterShortageSimulation()'}" class="rounded-xl bg-[#0B1D39] px-3.5 py-2 text-xs font-semibold text-white">
-            ${state.simulationActive ? 'Clear Stress Simulation' : 'Trigger Zone B & Line 03 Anomaly'}
-          </button>
+          <span class="rounded-full border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-medium text-sky-800">${liveWeather ? `${liveWeather.locationName} (${liveWeather.backgroundRegime.toUpperCase()})` : 'Synced'}</span>
         </div>
 
         <div class="space-y-3">
@@ -1192,8 +1736,48 @@
 
   // ---------------- 7. RESERVOIRS ----------------
   function renderReservoirsPage(main) {
+    const W = E.INDIA_WATER_WEALTH;
+    const storageCards = (W.nwdpWaterSector || []).filter((x) => x.category === 'Storage & Variability' || x.category === 'Availability');
+    const q = (window._resFilter || '').toLowerCase();
+    const indiaRows = E.INDIA_WATER_HOTSPOTS.filter((s) => !q || s.name.toLowerCase().includes(q) || s.state.toLowerCase().includes(q) || (s.villages || []).some((v) => v.name.toLowerCase().includes(q)));
+
     main.innerHTML = `
-      <div class="grid grid-cols-1 gap-5 fade-in-panel lg:grid-cols-2">
+      <div class="space-y-6 fade-in-panel">
+        <div class="glass-panel rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">NWDP STORAGE + LIVE OVERPASS + GLOFAS</span>
+              <h2 class="mt-1 font-display text-lg font-bold">All-India Reservoir Storage &amp; Village Catchment Monitor</h2>
+              <p class="text-xs text-slate-600">NWDP seasonal storage data (<a class="text-sky-700 underline" href="https://nwdp.nwic.gov.in/about/indiawatersector" target="_blank" rel="noopener">nwdp.nwic.gov.in/about/indiawatersector</a>) + real nearby dams &amp; villages across India.</p>
+            </div>
+            <form onsubmit="searchWeatherLocation(event)" class="flex gap-2">
+              <input type="text" placeholder="Search city or village..." class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-sky-400" />
+              <button type="submit" class="rounded-xl bg-[#0B1D39] px-3 py-1.5 text-xs font-semibold text-white">Sync Storage</button>
+            </form>
+          </div>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            ${storageCards.map((c) => `<div class="rounded-xl border border-sky-200 bg-sky-50/55 p-3 text-xs"><div class="text-[10px] font-bold uppercase text-sky-800">NWDP • ${c.category}</div><div class="mt-0.5 font-display text-base font-bold">${c.headlineMetric}</div><p class="mt-1 text-slate-700">${c.detail}</p></div>`).join('')}
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            ${(W.nwdp2026Telemetry || []).map((t) => `<div class="flex items-center justify-between rounded-xl border border-cyan-200 bg-cyan-50/60 px-3.5 py-2 text-xs"><div><div class="font-semibold">${t.station}</div><div class="text-[11px] text-slate-600">${t.agency} • ${t.district}, ${t.state} • ${t.observedAt}</div></div><span class="font-mono-data font-bold text-[#0284C7]">${t.levelM} m</span></div>`).join('')}
+          </div>
+          ${liveWeather ? `<div class="rounded-xl border border-slate-200 bg-white/80 p-3 text-xs"><strong>Active Location (${liveWeather.locationName}):</strong> ${nearbyReservoirs.length} OSM Dams/Reservoirs (${nearbyReservoirs.slice(0, 4).map((r) => `${r.name} ${r.distanceKm}km`).join(', ') || 'none mapped in 40km'}) • ${nearbyVillages.length} Villages • River Discharge ${liveWeather.riverDischargeM3s} m³/s • Soil Moisture ${liveWeather.soilMoisturePct}%</div>` : ''}
+        </div>
+
+        <div class="glass-panel rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-display text-base font-bold">Pan-India Cities &amp; Villages Storage Directory (${indiaRows.length} Cities)</h3>
+            <input id="resFilterInput" type="text" value="${window._resFilter || ''}" oninput="window._resFilter=this.value; renderPageQuick('resFilterInput')" placeholder="Filter city, state or village..." class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-sky-400" />
+          </div>
+          <div class="max-h-80 overflow-auto">
+            <table class="w-full min-w-[720px] text-left text-xs">
+              <thead><tr class="border-b border-slate-200 text-slate-500"><th class="pb-2">City &amp; State</th><th class="pb-2">Basin / Storage Profile</th><th class="pb-2">Demand</th><th class="pb-2">Surrounding Villages (Click to Sync)</th><th class="pb-2 text-right">Action</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">${indiaRows.map((sp) => `<tr><td class="py-2"><div class="font-semibold">${sp.name}</div><div class="text-[11px] text-slate-500">${sp.state}</div></td><td class="py-2 text-slate-600">${sp.summary}</td><td class="py-2 font-mono-data font-semibold text-[#0284C7]">${sp.demandMld} MLD</td><td class="py-2"><div class="flex flex-wrap gap-1">${(sp.villages || []).map((v) => `<button onclick="selectVillageCoord('${v.name.replace(/'/g, '')}', ${v.lat}, ${v.lng})" class="rounded border border-emerald-200 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] text-emerald-950 hover:bg-emerald-100">${v.name}</button>`).join('')}</div></td><td class="py-2 text-right"><button onclick="selectVillageCoord('${sp.name.split('(')[0].trim().replace(/'/g, '')}', ${sp.lat}, ${sp.lng})" class="rounded-lg bg-[#0B1D39] px-2.5 py-1 text-[11px] font-semibold text-white">Sync</button></td></tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-2">
         ${state.reservoirs.map((r) => {
           const pct = Math.min(100, Math.max(0, (r.currentLevelLiters / r.totalCapacityLiters) * 100));
           const isLow = pct <= state.thresholds.lowReservoirPct;
@@ -1227,6 +1811,7 @@
             </div>
           </div>`;
         }).join('')}
+        </div>
       </div>
     `;
   }
@@ -1433,62 +2018,17 @@
     render();
   };
 
-  window.runWaterShortageSimulation = function () {
-    const nowIso = new Date().toISOString();
-    const resMult = { 'RES-01': 0.36, 'RES-02': 0.32, 'RES-03': 0.41, 'RES-04': 0.38 };
-    state.reservoirs = state.reservoirs.map((r) => ({
-      ...r,
-      currentLevelLiters: Math.round(r.totalCapacityLiters * (resMult[r.id] || 0.37)),
-      inflowLpm: Math.round(r.inflowLpm * 0.62),
-      outflowLpm: Math.round(r.outflowLpm * 1.15),
-    }));
-
-    const supFactors = { 'Z-A': 0.86, 'Z-B': 0.68, 'Z-C': 0.72, 'Z-D': 0.82, 'Z-E': 0.92, 'Z-F': 0.76 };
-    state.zones = state.zones.map((z) => {
-      const demand = z.id === 'Z-B' ? Math.round(z.baseDemandLiters * 1.32) : z.baseDemandLiters;
-      const supply = Math.round(z.baseDemandLiters * (supFactors[z.id] || 0.8));
-      const ratio = supply / demand;
-      return {
-        ...z,
-        currentDemandLiters: demand,
-        currentSupplyLiters: supply,
-        distributionLossPct: z.id === 'Z-B' ? 17.8 : Number((z.distributionLossPct + 1.4).toFixed(1)),
-        pressureBar: z.id === 'Z-B' ? 2.31 : Number((z.pressureBar * 0.86).toFixed(2)),
-        status: z.id === 'Z-B' || ratio < 0.78 ? 'critical' : ratio < 0.92 ? 'low' : 'normal',
-      };
-    });
-
-    state.sensors = state.sensors.map((s) => {
-      if (s.connectionStatus === 'disconnected') return s;
-      if (s.zoneId === 'Z-B' || s.pipelineId === 'PIPE-03') {
-        return { ...s, flowRateLpm: Math.round(s.baselineFlowLpm * 1.31), pressureBar: Number((s.baselinePressureBar * 0.68).toFixed(2)), accountedConsumerLiters: Math.round(s.totalSuppliedLiters * 0.81), lastUpdated: nowIso };
-      }
-      return { ...s, flowRateLpm: Math.round(s.baselineFlowLpm * 0.79), pressureBar: Number((s.baselinePressureBar * 0.84).toFixed(2)), lastUpdated: nowIso };
-    });
-
-    state.pipelines = state.pipelines.map((p) => (p.id === 'PIPE-03' ? { ...p, status: 'critical' } : p.toZoneId === 'Z-C' || p.toZoneId === 'Z-F' ? { ...p, status: 'low' } : p));
-    state.hourlySeries = E.buildHourlySeries(true);
-    state.simulationActive = true;
-    state.alerts = [
-      { id: `ALT-SIM-${Date.now()}-1`, title: 'Abnormal flow detected in Zone B.', message: 'Demand surge (+32%) detected on Zone B — MIDC Residential & Ward 4.', severity: 'critical', zoneName: 'Zone B — MIDC Residential & Ward 4', timestamp: nowIso, acknowledged: false },
-      { id: `ALT-SIM-${Date.now()}-2`, title: 'Pressure variation observed in Distribution Line 03.', message: 'Line 03 pressure fell 32%. Possible water loss identified. Inspection recommended.', severity: 'critical', zoneName: 'Zone B — MIDC Residential & Ward 4', timestamp: nowIso, acknowledged: false },
-      ...state.alerts.filter((a) => !a.id.startsWith('ALT-SIM-')),
-    ];
-    saveState();
-    render();
+  window.searchWeatherLocation = async function (e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const formInput = e && e.target ? e.target.querySelector('input') : null;
+    const inp = formInput || document.getElementById('weatherLocationInput') || document.getElementById('mapWeatherLocationInput');
+    if (inp && inp.value.trim()) {
+      await geocodeAndFetchWeather(inp.value.trim());
+    }
   };
 
-  window.resetSimulation = function () {
-    const fresh = E.createInitialState();
-    state.simulationActive = false;
-    state.reservoirs = fresh.reservoirs;
-    state.zones = fresh.zones;
-    state.sensors = fresh.sensors;
-    state.pipelines = fresh.pipelines;
-    state.hourlySeries = fresh.hourlySeries;
-    state.alerts = state.alerts.filter((a) => !a.id.startsWith('ALT-SIM-'));
-    saveState();
-    render();
+  window.refreshLiveWeather = async function () {
+    await fetchWeatherForCoords(savedWeatherLoc);
   };
 
   window.resetAllDemoData = function () {
@@ -1532,6 +2072,22 @@
   window.set3DOpacity = function (o) { map3dOpacity = o; render(); };
   window.toggle3DLabels = function () { map3dShowLabels = !map3dShowLabels; render(); };
   window.toggle3DStates = function () { map3dShowStates = !map3dShowStates; render(); };
+  window.toggle3DVillages = function () { map3dShowVillages = !map3dShowVillages; render(); };
+  window.setLanguage = function (code) {
+    currentLang = code || 'en';
+    try { localStorage.setItem('aquacity_language', currentLang); } catch (_) {}
+    render();
+  };
+  window.selectVillageCoord = function (name, lat, lng) {
+    fetchWeatherForCoords({ locationName: name, adminRegion: map3dSelectedStateName, country: 'India', lat: Number(lat), lng: Number(lng) });
+  };
+  window.renderPageQuick = function (focusId) {
+    render();
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el) { el.focus(); const len = el.value.length; el.setSelectionRange(len, len); }
+    }
+  };
   window.spinMap360 = function () { map3dSpinRemaining = Math.PI * 2; };
   window.toggle3DRotate = function () {
     map3dAutoRotate = !map3dAutoRotate;
@@ -1545,7 +2101,18 @@
   window.select3DZone = function (id) { map3dSelectedZoneId = id; render(); };
   window.select3DHotspot = function (id) {
     const found = E.INDIA_WATER_HOTSPOTS.find((h) => h.id === id);
-    if (found) { map3dSelectedHotspot = found; if (found.isPrimaryDemo) map3dScope = 'butibori'; render(); }
+    if (found) {
+      map3dSelectedHotspot = found;
+      fetchWeatherForCoords({
+        locationName: found.name.split('(')[0].trim(),
+        adminRegion: found.state,
+        country: 'India',
+        lat: found.lat,
+        lng: found.lng,
+      });
+      if (found.isPrimaryDemo) map3dScope = 'butibori';
+      render();
+    }
   };
   window.set3DEngine = function (eng) {
     if (eng === 'google_3d' && !googleMapsKey.trim()) {
@@ -1572,7 +2139,7 @@
   };
   window.updateForecast = function (k, v) { state.forecastSettings[k] = v; saveState(); render(); };
   window.setZonePriority = function (id, val) { state.zones = state.zones.map((z) => (z.id === id ? { ...z, priorityWeight: val } : z)); saveState(); render(); };
-  window.setZoneDemand = function (id, val) { state.zones = state.zones.map((z) => (z.id === id ? { ...z, baseDemandLiters: val, currentDemandLiters: state.simulationActive && z.id === 'Z-B' ? Math.round(val * 1.32) : val } : z)); saveState(); render(); };
+  window.setZoneDemand = function (id, val) { state.zones = state.zones.map((z) => (z.id === id ? { ...z, baseDemandLiters: val, currentDemandLiters: state.simulationActive && z.id === 'SEC-GUMGAON' ? Math.round(val * 1.32) : val } : z)); saveState(); render(); };
   window.setManualAlloc = function (id, val) { state.zones = state.zones.map((z) => (z.id === id ? { ...z, manualAllocationLiters: val } : z)); saveState(); render(); };
   window.clearManualAllocations = function () { state.zones = state.zones.map((z) => ({ ...z, manualAllocationLiters: null })); saveState(); render(); };
   window.updateThreshold = function (k, val) { state.thresholds[k] = val; saveState(); render(); };
@@ -1604,6 +2171,221 @@
     ]);
   };
 
+  // ---------------- DYNAMIC ATMOSPHERIC BACKDROP ENGINE ----------------
+  let currentBackdropSig = null;
+  let backdropRaf = 0;
+
+  function syncBackdrop(level, weather) {
+    const rainMm = weather && typeof weather.rainMm === 'number' ? weather.rainMm : (level === 'high' ? 8.5 : 0);
+    const precipMm = weather && typeof weather.precipitationMm === 'number' ? weather.precipitationMm : (level === 'high' ? 9.5 : 0);
+    const windKmh = weather && typeof weather.windKmh === 'number' ? weather.windKmh : (level === 'high' ? 24 : level === 'low' ? 16 : 11);
+    const discharge = weather && typeof weather.riverDischargeM3s === 'number' ? weather.riverDischargeM3s : (level === 'high' ? 185 : level === 'low' ? 28 : 92);
+    const dischargeMean = Math.max(1, weather && typeof weather.riverDischargeMeanM3s === 'number' ? weather.riverDischargeMeanM3s : 95);
+    const soilMoisture = weather && typeof weather.soilMoisturePct === 'number' ? weather.soilMoisturePct : (level === 'high' ? 78 : level === 'low' ? 22 : 52);
+    const tempC = weather && typeof weather.temperatureC === 'number' ? weather.temperatureC : (level === 'low' ? 40 : level === 'high' ? 24 : 29);
+    const weatherCode = weather && typeof weather.weatherCode === 'number' ? weather.weatherCode : (level === 'high' ? 65 : level === 'low' ? 0 : 2);
+
+    const rainIntensity = Math.min(1, Math.max(0, (rainMm + precipMm * 0.45) / 15));
+    const windFactor = Math.min(1, Math.max(0.08, windKmh / 48));
+    const dischargeRatio = Math.min(2.4, Math.max(0.25, discharge / dischargeMean));
+    const floodHeightPct = Math.round(Math.min(36, Math.max(20, 17 + dischargeRatio * 6.5 + (soilMoisture / 100) * 5.5)));
+    const hazeOpacity = Math.min(0.82, Math.max(0.28, (tempC - 26) / 18));
+    const hasThunderstorm = weatherCode >= 95;
+    const hasLightRain = rainMm > 0.25 || precipMm > 0.25;
+
+    const sig = `${level}|${weather ? weather.locationName : 'default'}|${floodHeightPct}|${Math.round(rainIntensity * 10)}|${Math.round(windFactor * 10)}|${Math.round(tempC)}|${hasThunderstorm}`;
+    if (currentBackdropSig === sig) return;
+    currentBackdropSig = sig;
+
+    const sky = document.getElementById('backdropSky');
+    const horizon = document.getElementById('backdropHorizon');
+    const canvas = document.getElementById('backdropCanvas');
+    if (!sky || !horizon || !canvas) return;
+
+    if (backdropRaf) { cancelAnimationFrame(backdropRaf); backdropRaf = 0; }
+
+    if (level === 'high') {
+      const horizonBottom = Math.max(12, floodHeightPct - 8);
+      sky.className = 'absolute inset-0 bg-gradient-to-b from-[#0A2236] via-[#134A66] to-[#071D2F] transition-all duration-700';
+      horizon.innerHTML = `
+        <div class="animate-mist-drift absolute inset-x-0 top-8 h-56 bg-gradient-to-r from-cyan-400/12 via-sky-200/15 to-teal-400/10 blur-3xl"></div>
+        <svg class="absolute right-0 left-0 h-56 w-full opacity-30 transition-all duration-700" style="bottom:${horizonBottom}%" viewBox="0 0 1440 240" preserveAspectRatio="none">
+          <path d="M0,240 L0,152 L55,152 L88,128 L122,152 L146,152 L146,108 L174,108 L174,158 L235,158 L235,105 L286,105 L286,170 L345,170 L345,52 L405,52 L405,155 L468,155 L468,90 L525,90 L525,140 L592,140 L592,38 L658,38 L658,132 L724,132 L724,78 L788,78 L788,156 L860,156 L860,64 L924,64 L924,138 L995,138 L995,98 L1065,98 L1065,165 L1120,165 L1120,92 L1175,92 L1175,158 L1235,158 L1268,130 L1305,158 L1358,158 L1390,134 L1440,156 L1440,240 Z" fill="#041524" />
+          <rect x="1132" y="66" width="32" height="22" rx="3" fill="#041524" />
+          <line x1="1138" y1="88" x2="1138" y2="122" stroke="#041524" stroke-width="4" />
+          <line x1="1158" y1="88" x2="1158" y2="122" stroke="#041524" stroke-width="4" />
+        </svg>
+        <div class="absolute right-0 bottom-0 left-0 overflow-hidden bg-gradient-to-t from-[#06283D]/95 via-[#0E5E75]/80 to-[#22D3EE]/30 transition-all duration-700" style="height:${floodHeightPct}%">
+          <div class="absolute -top-5 left-0 h-9 w-[200%]">
+            <svg class="animate-water-wave h-full w-full" viewBox="0 0 1200 40" preserveAspectRatio="none"><path d="M0,20 C150,40 300,0 450,20 C600,40 750,0 900,20 C1050,40 1200,0 1200,20 L1200,40 L0,40 Z" fill="rgba(34,211,238,0.34)"/></svg>
+          </div>
+          <div class="absolute -top-3 left-0 h-8 w-[200%]">
+            <svg class="animate-water-wave-slow h-full w-full" viewBox="0 0 1200 40" preserveAspectRatio="none"><path d="M0,22 C160,4 320,38 480,20 C640,4 800,38 960,20 C1100,6 1200,26 1200,22 L1200,40 L0,40 Z" fill="rgba(14,116,144,0.45)"/></svg>
+          </div>
+        </div>`;
+    } else if (level === 'low') {
+      sky.className = 'absolute inset-0 bg-gradient-to-b from-[#FDE6C4] via-[#F4C28E] to-[#9A3412]/80 transition-all duration-700';
+      horizon.innerHTML = `
+        <div class="animate-haze-pulse absolute inset-x-0 bottom-[22%] h-44 bg-gradient-to-t from-amber-500/30 via-orange-400/20 to-transparent blur-2xl" style="opacity:${hazeOpacity.toFixed(2)}"></div>
+        <svg class="absolute right-0 bottom-0 left-0 h-56 w-full opacity-35" viewBox="0 0 1440 240" preserveAspectRatio="none">
+          <path d="M0,240 L0,148 L48,148 L72,126 L98,148 L115,148 L115,82 L175,92 L175,166 L248,166 L262,138 L315,138 L315,180 L410,180 L445,158 L510,175 L615,175 L645,148 L720,165 L845,165 L872,96 L945,108 L945,172 L1035,172 L1065,126 L1128,126 L1128,168 L1225,168 L1245,98 L1315,86 L1315,162 L1372,140 L1412,158 L1440,158 L1440,240 Z" fill="#431407" />
+          <path d="M0,210 Q360,188 720,206 T1440,198 L1440,240 L0,240 Z" fill="#290D05" fill-opacity="0.65" />
+        </svg>`;
+    } else {
+      sky.className = 'absolute inset-0 bg-gradient-to-b from-[#E3F3FF] via-[#ECF9F4] to-[#D2F2E1] transition-all duration-700';
+      horizon.innerHTML = `
+        <div class="animate-mist-drift absolute top-12 left-[8%] h-24 w-72 rounded-full bg-white/70 blur-xl"></div>
+        <div class="animate-mist-drift absolute top-20 right-[12%] h-28 w-80 rounded-full bg-white/65 blur-xl"></div>
+        <svg class="animate-canopy-sway absolute right-0 bottom-0 left-0 h-60 w-full opacity-60" viewBox="0 0 1440 240" preserveAspectRatio="none">
+          <path d="M0,185 Q240,128 480,168 T960,158 T1440,178 L1440,240 L0,240 Z" fill="#86EFAC" />
+          <path d="M0,202 Q320,156 640,188 T1220,174 L1440,194 L1440,240 L0,240 Z" fill="#34D399" fill-opacity="0.45" />
+          <path d="M210,182 L210,154 L236,154 L236,182 M248,182 L248,142 L276,142 L276,182 M1090,178 L1116,158 L1144,178 M1158,178 L1182,160 L1208,178" fill="#059669" fill-opacity="0.22" />
+          <circle cx="95" cy="148" r="54" fill="#10B981" fill-opacity="0.34" />
+          <circle cx="155" cy="160" r="42" fill="#059669" fill-opacity="0.28" />
+          <circle cx="1310" cy="154" r="52" fill="#10B981" fill-opacity="0.34" />
+          <circle cx="1375" cy="166" r="38" fill="#059669" fill-opacity="0.26" />
+        </svg>
+        <div class="absolute right-0 bottom-0 left-0 h-[12%] overflow-hidden bg-gradient-to-t from-[#0EA5E9]/26 via-[#38BDF8]/18 to-transparent">
+          <div class="absolute -top-3 left-0 h-6 w-[200%]">
+            <svg class="animate-water-wave-slow h-full w-full" viewBox="0 0 1200 40" preserveAspectRatio="none"><path d="M0,20 C180,35 320,5 500,20 C680,35 840,5 1020,20 C1120,28 1200,15 1200,20 L1200,40 L0,40 Z" fill="rgba(14,165,233,0.25)"/></svg>
+          </div>
+        </div>`;
+    }
+
+    const ctx = canvas.getContext('2d');
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+
+    const rainCount = level === 'high' ? Math.round(85 + rainIntensity * 125) : (level === 'moderate' && hasLightRain ? Math.round(28 + rainIntensity * 55) : 0);
+    const moteCount = level === 'high' ? 0 : (level === 'low' ? Math.round(38 + windFactor * 36 + Math.max(0, 60 - soilMoisture) * 0.4) : Math.round(28 + windFactor * 16));
+    const windSlant = -1.1 - windFactor * 3.2;
+
+    const rainDrops = Array.from({ length: rainCount }, () => ({
+      x: Math.random() * (w + 120),
+      y: Math.random() * h,
+      vx: windSlant,
+      vy: (level === 'high' ? 11.5 : 8.5) + rainIntensity * 6 + Math.random() * 5,
+      size: 1 + Math.random() * 0.8,
+      a: (level === 'high' ? 0.16 : 0.11) + Math.random() * 0.24,
+      len: (level === 'high' ? 15 : 10) + rainIntensity * 14 + Math.random() * 10,
+    }));
+
+    const motes = Array.from({ length: moteCount }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      vx: level === 'low' ? 0.45 + windFactor * 1.4 + Math.random() * 0.55 : 0.2 + windFactor * 0.55 + Math.random() * 0.3,
+      vy: level === 'low' ? -0.25 - Math.random() * 0.45 : -0.1 + Math.random() * 0.24,
+      r: level === 'low' ? 1.5 + Math.random() * 2.4 : 1.8 + Math.random() * 2.6,
+      a: level === 'low' ? 0.15 + Math.random() * 0.26 : 0.14 + Math.random() * 0.22,
+      phase: Math.random() * Math.PI * 2,
+    }));
+
+    const ripples = [];
+    let t = 0;
+
+    const frame = () => {
+      backdropRaf = requestAnimationFrame(frame);
+      t += 0.022;
+      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+      }
+      ctx.clearRect(0, 0, w, h);
+      const waterlineY = h * (1 - floodHeightPct / 100);
+
+      if (rainDrops.length > 0) {
+        ctx.lineCap = 'round';
+        for (const p of rainDrops) {
+          ctx.strokeStyle = level === 'high' ? `rgba(186,230,253,${p.a})` : `rgba(56,189,248,${p.a})`;
+          ctx.lineWidth = p.size;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + p.vx * 1.45, p.y + p.len);
+          ctx.stroke();
+          p.x += p.vx; p.y += p.vy;
+          if (level === 'high' && p.y >= waterlineY && p.y - p.vy < waterlineY && ripples.length < 28 && Math.random() < 0.28) {
+            ripples.push({ x: p.x, y: waterlineY + Math.random() * 14, r: 2, maxR: 12 + rainIntensity * 14, a: 0.34 });
+          }
+          if (p.y > h + 10) { p.y = -24; p.x = Math.random() * (w + 140); }
+          if (p.x < -40) p.x = w + 40;
+        }
+      }
+
+      if (level === 'high') {
+        for (let i = ripples.length - 1; i >= 0; i--) {
+          const rp = ripples[i];
+          ctx.strokeStyle = `rgba(165,243,252,${rp.a})`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(rp.x, rp.y, rp.r, rp.r * 0.28, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          rp.r += 0.55; rp.a *= 0.93;
+          if (rp.r >= rp.maxR || rp.a < 0.03) ripples.splice(i, 1);
+        }
+        const bandCount = Math.round(12 + dischargeRatio * 6);
+        const speed = 7 + dischargeRatio * 5;
+        for (let i = 0; i < bandCount; i++) {
+          const ry = waterlineY + ((i * 21 + t * speed) % (h - waterlineY));
+          const rx = ((i * 193 + Math.sin(t + i) * 44) % w + w) % w;
+          ctx.fillStyle = 'rgba(103,232,249,0.11)';
+          ctx.fillRect(rx, ry, 44 + (i % 4) * 20, 2);
+        }
+        if (hasThunderstorm) {
+          const flashCycle = (Math.sin(t * 1.9) + Math.sin(t * 4.7)) * 0.5;
+          if (flashCycle > 0.92) {
+            ctx.fillStyle = `rgba(224,242,254,${Math.min(0.14, (flashCycle - 0.92) * 1.6)})`;
+            ctx.fillRect(0, 0, w, waterlineY);
+          }
+        }
+      } else if (level === 'low') {
+        for (const p of motes) {
+          const drift = Math.sin(t + p.phase) * 0.22;
+          ctx.fillStyle = `rgba(245,158,11,${p.a})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          p.x += p.vx; p.y += p.vy + drift;
+          if (p.x > w + 10) p.x = -10;
+          if (p.y < -10) p.y = h + 10;
+        }
+        if (tempC >= 31) {
+          ctx.strokeStyle = `rgba(251,191,36,${Math.min(0.12, 0.04 + (tempC - 31) * 0.006)})`;
+          ctx.lineWidth = 1.4;
+          for (let i = 0; i < 6; i++) {
+            const baseY = h * (0.74 + i * 0.036);
+            ctx.beginPath();
+            for (let x = 0; x <= w; x += 48) {
+              const wy = baseY + Math.sin(x * 0.012 + t * 2.1 + i) * 3.5;
+              if (x === 0) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
+            }
+            ctx.stroke();
+          }
+        }
+      } else {
+        for (const p of motes) {
+          const sway = Math.sin(t * 0.9 + p.phase) * 0.25;
+          ctx.fillStyle = `rgba(16,185,129,${p.a})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+          p.x += p.vx; p.y += p.vy + sway;
+          if (p.x > w + 10) p.x = -10;
+          if (p.y < -10) p.y = h + 10;
+          if (p.y > h + 10) p.y = -10;
+        }
+        const riverTop = h * 0.85;
+        const sparkleCount = Math.round(10 + dischargeRatio * 8);
+        for (let i = 0; i < sparkleCount; i++) {
+          const rx = ((i * 157 + t * (22 + dischargeRatio * 14)) % w + w) % w;
+          const ry = riverTop + ((i * 19) % (h * 0.12));
+          ctx.fillStyle = 'rgba(56,189,248,0.16)';
+          ctx.fillRect(rx, ry, 28 + (i % 3) * 14, 1.8);
+        }
+      }
+    };
+    frame();
+  }
+
   // Live 3-second telemetry simulation tick
   function recordTickSample() {
     const total = Math.round(state.sensors.reduce((a, s) => a + s.flowRateLpm, 0));
@@ -1613,6 +2395,10 @@
 
   recordTickSample();
   render();
+  fetchWeatherForCoords(savedWeatherLoc);
+  window.setInterval(() => {
+    fetchWeatherForCoords(savedWeatherLoc);
+  }, 5 * 60 * 1000);
 
   window.setInterval(() => {
     if (!state.liveTelemetryRunning) return;
@@ -1621,8 +2407,10 @@
     state.sensors = state.sensors.map((s, idx) => {
       if (s.connectionStatus === 'disconnected') return s;
       const wave = Math.sin((state.tickCount + idx * 1.5) * 0.65) * 0.025;
-      const targetFlow = state.simulationActive
-        ? s.zoneId === 'Z-B' || s.pipelineId === 'PIPE-03' ? s.baselineFlowLpm * 1.3 : s.baselineFlowLpm * 0.82
+      const targetFlow = state.simulationLevel === 'high'
+        ? s.baselineFlowLpm * 1.24
+        : state.simulationActive || state.simulationLevel === 'low'
+        ? s.zoneId === 'SEC-GUMGAON' || s.pipelineId === 'PIPE-03' ? s.baselineFlowLpm * 1.3 : s.baselineFlowLpm * 0.82
         : s.baselineFlowLpm;
       const nextFlow = Number((targetFlow * (1 + wave)).toFixed(1));
       return {
